@@ -7,11 +7,12 @@ import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { usePanel } from '../context/PanelContext';
 import { useInvoice } from '../context/InvoiceContext';
-import { db } from '../lib/firebase';
+import { getDb } from '../lib/firebase';
 import { collection, query, onSnapshot, where } from 'firebase/firestore';
 import Toast from './Toast';
 import { AnimatePresence } from 'framer-motion';
 import OnboardingWizard from './OnboardingWizard';
+import { BRAND_CONFIG } from '../config/brand';
 
 const Layout = () => {
     const { toast, setToast } = usePanel();
@@ -41,6 +42,7 @@ const Layout = () => {
             return;
         }
 
+        const db = getDb(currentUser._db);
         const notifsRef = collection(db, 'users', currentUser.uid, 'notifications');
         const q = query(notifsRef, where('read', '==', false));
 
@@ -79,7 +81,7 @@ const Layout = () => {
             <main className="main-content">
                 <header className="mobile-header no-print" style={{ zIndex: 1000, justifyContent: 'flex-start', gap: '16px' }}>
                     <div className="mobile-logo" style={{ cursor: 'pointer' }} onClick={() => navigate('/dashboard')}>
-                        <img src="/logo.png" alt="BayFatura Logo" style={{ height: '42px', width: 'auto', filter: 'drop-shadow(0 2px 8px rgba(79, 70, 229, 0.25))' }} />
+                        <img src="/logo.png" alt={`${BRAND_CONFIG.name} Logo`} style={{ height: '42px', width: 'auto', filter: 'drop-shadow(0 2px 8px rgba(79, 70, 229, 0.25))' }} />
                     </div>
 
                     <div style={{ flex: 1 }}></div>

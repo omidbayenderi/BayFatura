@@ -20,7 +20,7 @@ const euCallable = () => euFunctions.runWith({ enforceAppCheck: true }).https;
 const getStripeSecret = () => process.env.STRIPE_SECRET_KEY || '';
 const getStripeWebhookSecret = () => process.env.STRIPE_WEBHOOK_SECRET || '';
 const getResendKey = () => process.env.RESEND_API_KEY || '';
-const getResendFromEmail = () => process.env.RESEND_FROM_EMAIL || 'BayFatura <onboarding@resend.dev>';
+const getResendFromEmail = () => process.env.RESEND_FROM_EMAIL || 'BayInvoice <onboarding@resend.dev>';
 const getStripe = () => new Stripe(getStripeSecret());
 const getResend = () => new Resend(getResendKey());
 const redactEmail = (email = '') => {
@@ -207,6 +207,20 @@ const ai = genkit({
     plugins: [googleAI()],
 });
 
+const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash-lite';
+const getGeminiModelName = () => process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
+const getSeoGeminiModelName = () => process.env.SEO_GEMINI_MODEL || getGeminiModelName();
+const geminiModel = () => googleAI.model(getGeminiModelName());
+const seoGeminiModel = () => googleAI.model(getSeoGeminiModelName());
+
+const summarizeAiError = (error) => {
+    const message = error?.message || String(error);
+    if (message.includes('RESOURCE_EXHAUSTED') || message.includes('429 Too Many Requests') || message.toLowerCase().includes('quota')) {
+        return `Gemini quota exhausted for ${getSeoGeminiModelName()}. Try again later or configure SEO_GEMINI_MODEL / billing quota.`;
+    }
+    return message;
+};
+
 // ─── 1. Stripe Webhook Handler ────────────────────────────────────────────────────
 export const stripeWebhook = euFunctions.https.onRequest(async (req, res) => {
     if (!getStripeSecret()) {
@@ -314,7 +328,7 @@ export const createPortalSession = euCallable().onCall(async (data, context) => 
         throw new https.HttpsError('not-found', 'No active subscription found');
     }
 
-    const returnUrl = data.returnUrl || 'https://bayfatura.com/billing';
+    const returnUrl = data.returnUrl || 'https://bayinvoice.com/billing';
     const stripeInstance = getStripe();
     const session = await stripeInstance.billingPortal.sessions.create({
         customer: stripeCustomerId,
@@ -365,7 +379,7 @@ export const checkInvoiceLimit = euCallable().onCall(async (_data, context) => {
 export const syncAllAuthUsers = euCallable().onCall(async (_data, context) => {
     if (!context.auth) throw new https.HttpsError('unauthenticated', 'Login required');
     const adminEmail = context.auth.token.email;
-    if (!['support@bayfatura.com', 'omidbayenderi@gmail.com'].includes(adminEmail)) {
+    if (!['support@bayfatura.com', 'support@bayinvoice.com', 'omidbayenderi@gmail.com'].includes(adminEmail)) {
         throw new https.HttpsError('permission-denied', 'Only Super Admins can invoke this function');
     }
 
@@ -427,7 +441,7 @@ export const analyzeBankStatement = euCallable().onCall(async (data, context) =>
         `;
 
         const response = await ai.generate({
-            model: googleAI.model('gemini-1.5-flash'),
+            model: geminiModel(),
             prompt: prompt,
             output: {
                 format: 'json',
@@ -462,7 +476,7 @@ export const scanReceipt = euCallable().onCall(async (data, context) => {
 
     try {
         const response = await ai.generate({
-            model: googleAI.model('gemini-1.5-flash'),
+            model: geminiModel(),
             messages: [
                 {
                     role: 'user',
@@ -530,7 +544,7 @@ export const analyzeFinancials = euCallable().onCall(async (data, context) => {
         `;
 
         const response = await ai.generate({
-            model: googleAI.model('gemini-1.5-flash'),
+            model: geminiModel(),
             prompt: prompt,
             output: {
                 format: 'json',
@@ -695,10 +709,10 @@ const buildInvoiceEmailHtml = ({ invoice, senderName, senderEmail, type, languag
             ${escapeHtml(labels.viewBtn)}
           </a>
         </div>
-        <p style="margin:0;font-size:12px;color:#94a3b8;line-height:1.7">This email was sent via BayFatura. Contact: ${escapeHtml(senderEmail || '')}</p>
+        <p style="margin:0;font-size:12px;color:#94a3b8;line-height:1.7">This email was sent via BayInvoice. Contact: ${escapeHtml(senderEmail || '')}</p>
       </td></tr>
       <tr><td style="background:#f1f5f9;border-radius:0 0 20px 20px;padding:24px 40px;text-align:center">
-        <p style="margin:0;font-size:12px;color:#94a3b8">Powered by <strong>BayFatura</strong> · bayfatura.com</p>
+        <p style="margin:0;font-size:12px;color:#94a3b8">Powered by <strong>BayInvoice</strong> · bayinvoice.com</p>
       </td></tr>
     </table>
   </td></tr>
@@ -743,9 +757,9 @@ export const sendInvoiceEmail = euCallable().onCall(async (data, context) => {
 
         const userSnap = await db.collection('users').doc(context.auth.uid).get();
         const userData = userSnap.exists ? userSnap.data() : {};
-        const senderName = userData.companyName || userData.name || context.auth.token.email || 'BayFatura';
+        const senderName = userData.companyName || userData.name || context.auth.token.email || 'BayInvoice';
         const senderEmail = userData.email || context.auth.token.email || '';
-        const publicBaseUrl = normalizeAppUrl(process.env.APP_URL) || 'https://bayfatura.com';
+        const publicBaseUrl = normalizeAppUrl(process.env.APP_URL) || 'https://bayinvoice.com';
         const publicUrl = `${publicBaseUrl}/p/${type}/${invoice.id}`;
         const isQuote = type === 'quote';
         const subjectLabels = {
@@ -851,7 +865,7 @@ const buildInvitationHtml = ({ inviteeName, companyName, senderName, role, accep
         </p>
       </td></tr>
       <tr><td style="background:#f1f5f9;border-radius:0 0 20px 20px;padding:24px 40px;text-align:center">
-        <p style="margin:0;font-size:12px;color:#94a3b8">Powered by <strong>BayFatura</strong> · bayfatura.com</p>
+        <p style="margin:0;font-size:12px;color:#94a3b8">Powered by <strong>BayInvoice</strong> · bayinvoice.com</p>
       </td></tr>
     </table>
   </td></tr>
@@ -870,6 +884,8 @@ const normalizeAppUrl = (value) => {
         const isAllowedHost =
             host === 'bayfatura.com' ||
             host === 'www.bayfatura.com' ||
+            host === 'bayinvoice.com' ||
+            host === 'www.bayinvoice.com' ||
             host.endsWith('.web.app') ||
             host.endsWith('.firebaseapp.com') ||
             host === 'localhost' ||
@@ -908,7 +924,7 @@ export const sendInvitationEmail = euCallable().onCall(async (data, context) => 
     }
 
     const resend = getResend();
-    const appBaseUrl = normalizeAppUrl(appUrl) || normalizeAppUrl(process.env.APP_URL) || 'https://bayfatura.com';
+    const appBaseUrl = normalizeAppUrl(appUrl) || normalizeAppUrl(process.env.APP_URL) || 'https://bayinvoice.com';
 
     const acceptLink = `${appBaseUrl}/accept-invite?token=${invitationId}&tenant=${invitedBy}&email=${encodeURIComponent(inviteeEmail)}`;
 
@@ -1120,7 +1136,7 @@ export const processRecurringTemplates = euFunctions.pubsub.schedule('0 2 * * *'
 export const grantElitePlan = euCallable().onCall(async (data, context) => {
     if (!context.auth) throw new https.HttpsError('unauthenticated', 'Login required');
     const adminEmail = context.auth.token.email;
-    if (!['support@bayfatura.com', 'omidbayenderi@gmail.com'].includes(adminEmail)) {
+    if (!['support@bayfatura.com', 'support@bayinvoice.com', 'omidbayenderi@gmail.com'].includes(adminEmail)) {
         throw new https.HttpsError('permission-denied', 'Only admins can grant plans');
     }
 
@@ -1252,6 +1268,8 @@ export const checkOverdueInvoices = euFunctions.pubsub.schedule('0 9 * * *').tim
 const PROXY_ALLOWED_ORIGINS = new Set([
     'https://bayfatura.com',
     'https://www.bayfatura.com',
+    'https://bayinvoice.com',
+    'https://www.bayinvoice.com',
     'https://bayfatura-b283c.web.app',
     'https://bayfatura-b283c.firebaseapp.com',
     'http://localhost:5173',
@@ -1449,7 +1467,7 @@ const AGENT_CONFIG = {
     winback:     { cooldownDays: 14, name: 'Win-back Agent',    emoji: '🔄' },
 };
 
-const ADMIN_EMAILS = ['omidbayenderi@gmail.com', 'support@bayfatura.com'];
+const ADMIN_EMAILS = ['omidbayenderi@gmail.com', 'support@bayfatura.com', 'support@bayinvoice.com'];
 
 // ─── Shared Agent Helpers ─────────────────────────────────────────────────────
 
@@ -1616,7 +1634,7 @@ Return ONLY valid JSON: { "subject": "...", "body": "...", "cta": "..." }`,
 
     const aiInstance = genkit({ plugins: [googleAI()] });
     const response = await aiInstance.generate({
-        model: googleAI.model('gemini-1.5-flash'),
+        model: geminiModel(),
         prompt: prompts[agentType],
     });
 
@@ -2155,10 +2173,9 @@ const SEO_KEYWORD_MAP = {
 const SEO_COUNTRY_PRIORITY = ['DE', 'AT', 'PT', 'ES', 'FR', 'EN'];
 
 // ─── Yardımcı: Gemini ile içerik analizi ──────────────────────────────────────
-const getSeoAI = () => genkit({ plugins: [googleAI({ apiKey: process.env.GEMINI_API_KEY })] });
+// SEO Agent global ai instance'ını kullanır (index.js başındaki 'ai' değişkeni)
 
 async function generateSeoContent({ country, keyword, contentType, existingTitle = '' }) {
-    const ai = getSeoAI();
     const config = SEO_KEYWORD_MAP[country];
 
     const prompts = {
@@ -2199,13 +2216,57 @@ Output as JSON array: [{keyword, difficulty: low|medium|high, intent: informatio
     };
 
     const response = await ai.generate({
-        model: 'googleai/gemini-1.5-flash',
+        model: seoGeminiModel(),
         prompt: prompts[contentType],
         config: { temperature: 0.3 },
     });
 
     return response.text;
 }
+
+const stripJsonCodeFence = (value = '') => String(value)
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+
+const parseJsonResponse = (value, fallback) => {
+    const cleaned = stripJsonCodeFence(value);
+    try {
+        return JSON.parse(cleaned);
+    } catch {
+        const start = cleaned.indexOf('{');
+        const end = cleaned.lastIndexOf('}');
+        if (start !== -1 && end !== -1 && end > start) {
+            try {
+                return JSON.parse(cleaned.slice(start, end + 1));
+            } catch {
+                return fallback;
+            }
+        }
+
+        return fallback;
+    }
+};
+
+const parseJsonArrayResponse = (value, fallback = []) => {
+    const cleaned = stripJsonCodeFence(value);
+    try {
+        return JSON.parse(cleaned);
+    } catch {
+        const start = cleaned.indexOf('[');
+        const end = cleaned.lastIndexOf(']');
+        if (start !== -1 && end !== -1 && end > start) {
+            try {
+                return JSON.parse(cleaned.slice(start, end + 1));
+            } catch {
+                return fallback;
+            }
+        }
+
+        return fallback;
+    }
+};
 
 // ─── Modül 1: Technical SEO Audit ─────────────────────────────────────────────
 async function runTechnicalAudit() {
@@ -2256,6 +2317,8 @@ async function runContentIntelligence(country) {
     const config = SEO_KEYWORD_MAP[country];
     const now = new Date().toISOString();
     const queued = [];
+    const skipped = [];
+    const errors = [];
 
     // Keyword gap analizi — her ülke için haftada 1
     const gapKey = `keyword_gap_${country}_${new Date().toISOString().slice(0, 7)}`;
@@ -2269,8 +2332,7 @@ async function runContentIntelligence(country) {
                 contentType: 'keyword_gap',
             });
 
-            let gaps = [];
-            try { gaps = JSON.parse(gapAnalysis); } catch { gaps = []; }
+            const gaps = parseJsonArrayResponse(gapAnalysis);
 
             await db.collection('seo_content_queue').doc(gapKey).set({
                 type: 'keyword_gap',
@@ -2283,8 +2345,12 @@ async function runContentIntelligence(country) {
             queued.push({ type: 'keyword_gap', country });
             console.log(`📊 Keyword gap analizi tamamlandı: ${country} (${gaps.length} fırsat)`);
         } catch (err) {
-            console.error(`Keyword gap hatası (${country}):`, err.message);
+            const message = summarizeAiError(err);
+            console.error(`Keyword gap hatası (${country}):`, message);
+            errors.push({ type: 'keyword_gap', country, message });
         }
+    } else {
+        skipped.push({ type: 'keyword_gap', country, reason: 'already_exists' });
     }
 
     // En yüksek öncelikli long-tail keyword için blog taslağı
@@ -2313,11 +2379,15 @@ async function runContentIntelligence(country) {
             queued.push({ type: 'blog_post', country, keyword: targetKeyword });
             console.log(`✍️ Blog taslağı oluşturuldu: "${targetKeyword}" (${country})`);
         } catch (err) {
-            console.error(`Blog taslağı hatası (${country}):`, err.message);
+            const message = summarizeAiError(err);
+            console.error(`Blog taslağı hatası (${country}):`, message);
+            errors.push({ type: 'blog_post', country, keyword: targetKeyword, message });
         }
+    } else {
+        skipped.push({ type: 'blog_post', country, keyword: targetKeyword, reason: 'already_exists' });
     }
 
-    return queued;
+    return { items: queued, created: queued.length, skipped, errors };
 }
 
 // ─── Modül 3: Programmatic SEO Generator ──────────────────────────────────────
@@ -2325,13 +2395,21 @@ async function generateProgrammaticPages(country) {
     const config = SEO_KEYWORD_MAP[country];
     const now = new Date().toISOString();
     const generated = [];
+    const skipped = [];
+    const errors = [];
 
     for (const template of config.programmaticTemplates) {
         const pageId = `prog_${country.toLowerCase()}_${template.slug}`;
         const existing = await db.collection('seo_content_queue').doc(pageId).get();
 
-        if (existing.exists && existing.data()?.status === 'published') continue;
-        if (existing.exists && existing.data()?.contentGeneratedAt) continue;
+        if (existing.exists && existing.data()?.status === 'published') {
+            skipped.push({ country, slug: template.slug, reason: 'already_published' });
+            continue;
+        }
+        if (existing.exists && existing.data()?.contentGeneratedAt) {
+            skipped.push({ country, slug: template.slug, reason: 'already_generated' });
+            continue;
+        }
 
         try {
             const pageContent = await generateSeoContent({
@@ -2341,10 +2419,13 @@ async function generateProgrammaticPages(country) {
                 existingTitle: template.title,
             });
 
-            let content = {};
-            try { content = JSON.parse(pageContent); } catch {
-                content = { h1: template.title, hero: pageContent.slice(0, 200), features: [], cta: 'Kostenlos starten', faq: [] };
-            }
+            const content = parseJsonResponse(pageContent, {
+                h1: template.title,
+                hero: stripJsonCodeFence(pageContent).slice(0, 200),
+                features: [],
+                cta: 'Kostenlos starten',
+                faq: [],
+            });
 
             const metaDesc = await generateSeoContent({
                 country,
@@ -2361,7 +2442,7 @@ async function generateProgrammaticPages(country) {
                 urlPath: `/${config.lang}/rechnung-erstellen/${template.slug}`,
                 title: template.title,
                 content,
-                metaDescription: metaDesc.trim().slice(0, 155),
+                metaDescription: stripJsonCodeFence(metaDesc).slice(0, 155),
                 status: 'ready_to_publish',
                 contentGeneratedAt: now,
                 createdAt: now,
@@ -2370,11 +2451,13 @@ async function generateProgrammaticPages(country) {
             generated.push({ country, slug: template.slug, title: template.title });
             console.log(`🚀 Programmatik sayfa hazır: ${country}/${template.slug}`);
         } catch (err) {
-            console.error(`Programmatik sayfa hatası (${country}/${template.slug}):`, err.message);
+            const message = summarizeAiError(err);
+            console.error(`Programmatik sayfa hatası (${country}/${template.slug}):`, message);
+            errors.push({ country, slug: template.slug, message });
         }
     }
 
-    return generated;
+    return { items: generated, created: generated.length, skipped, errors };
 }
 
 // ─── Modül 4: Rank Tracker ─────────────────────────────────────────────────────
@@ -2484,12 +2567,14 @@ export const seoAgent = euFunctions
             try {
                 // Content Intelligence — her gün
                 const content = await runContentIntelligence(country);
-                report.results[country].content = content.length;
+                report.results[country].content = content.created;
+                if (content.errors.length) report.results[country].contentErrors = content.errors.length;
 
                 // Programmatik sayfalar — pazartesi ve perşembe
                 if (isWeekly || dayOfWeek === 4) {
                     const pages = await generateProgrammaticPages(country);
-                    report.results[country].programmaticPages = pages.length;
+                    report.results[country].programmaticPages = pages.created;
+                    if (pages.errors.length) report.results[country].programmaticPageErrors = pages.errors.length;
                 }
 
                 // Rank tracking — her gün
@@ -2523,7 +2608,7 @@ export const seoAgent = euFunctions
 export const triggerSeoAgent = euFunctions.runWith({ timeoutSeconds: 540, memory: '1GB' })
     .https.onCall(async (data, context) => {
         if (!context.auth) throw new https.HttpsError('unauthenticated', 'Login required');
-        const adminEmails = ['omidbayenderi@gmail.com', 'support@bayfatura.com'];
+        const adminEmails = ['omidbayenderi@gmail.com', 'support@bayfatura.com', 'support@bayinvoice.com'];
         if (!adminEmails.includes(context.auth.token.email)) {
             throw new https.HttpsError('permission-denied', 'Admin only');
         }
@@ -2533,8 +2618,8 @@ export const triggerSeoAgent = euFunctions.runWith({ timeoutSeconds: 540, memory
         console.log(`🔍 SEO Agent manuel tetikleme: ${country}/${module}`);
 
         let result = {};
-        if (module === 'content') result = await runContentIntelligence(country);
-        if (module === 'programmatic') result = await generateProgrammaticPages(country);
+        if (module === 'content') result.content = await runContentIntelligence(country);
+        if (module === 'programmatic') result.pages = await generateProgrammaticPages(country);
         if (module === 'backlinks') result.opps = await scoutBacklinkOpportunities(country);
         if (module === 'audit') result.issues = await runTechnicalAudit();
         if (module === 'all') {

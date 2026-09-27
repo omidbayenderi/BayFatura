@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Download, MonitorSmartphone, X, Share, MoreHorizontal } from 'lucide-react';
+import { BRAND_CONFIG } from '../config/brand';
 
 const DISMISS_KEY = 'bayfatura_install_prompt_dismissed';
 const INSTALLED_KEY = 'bayfatura_app_installed';
@@ -37,10 +38,10 @@ const IosInstallSheet = ({ surface, onDismiss }) => (
         <div className="ios-install-sheet" onClick={e => e.stopPropagation()}>
             <div className="ios-install-handle" />
             <div className="ios-install-header">
-                <img src="/logo-192.png" alt="BayFatura" className="ios-install-app-icon" />
+                <img src="/logo-192.png" alt={BRAND_CONFIG.name} className="ios-install-app-icon" />
                 <div>
-                    <div className="ios-install-app-name">BayFatura</div>
-                    <div className="ios-install-app-url">bayfatura.com</div>
+                    <div className="ios-install-app-name">{BRAND_CONFIG.name}</div>
+                    <div className="ios-install-app-url">{BRAND_CONFIG.domain}</div>
                 </div>
                 <button className="ios-install-close" onClick={onDismiss} aria-label="Kapat">
                     <X size={18} />
@@ -77,7 +78,7 @@ const IosInstallSheet = ({ surface, onDismiss }) => (
             ) : (
                 <>
                     <p className="ios-install-desc">
-                        BayFatura'yı ana ekrana eklemek için <strong>Safari</strong> ile açman gerekiyor.
+                        {BRAND_CONFIG.name}'yı ana ekrana eklemek için <strong>Safari</strong> ile açman gerekiyor.
                     </p>
                     <div className="ios-safari-hint">
                         <span>Sayfayı Safari'de aç, ardından Paylaş</span>
@@ -158,13 +159,13 @@ const AppInstallPrompt = ({ currentUser }) => {
 
     return (
         <>
-            <div className="app-install-shell no-print" role="region" aria-label="BayFatura uygulamasını yükle">
+            <div className="app-install-shell no-print" role="region" aria-label={`${BRAND_CONFIG.name} uygulamasını yükle`}>
                 <div className="app-install-bar">
                     <div className="app-install-icon" aria-hidden="true">
                         <MonitorSmartphone size={18} />
                     </div>
                     <div className="app-install-copy">
-                        <span className="app-install-title">BayFatura uygulamasını yükle</span>
+                        <span className="app-install-title">{BRAND_CONFIG.name} uygulamasını yükle</span>
                         <span className="app-install-subtitle">
                             Daha hızlı erişim için cihazında uygulama gibi kullan.
                         </span>

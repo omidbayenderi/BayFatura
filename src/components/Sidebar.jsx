@@ -6,10 +6,12 @@ import { motion } from 'framer-motion';
 import { useLanguage } from '../context/LanguageContext';
 import { useAuth } from '../context/AuthContext';
 import { usePanel } from '../context/PanelContext';
+import { getPlanLabel } from '../lib/plan';
+import { BRAND_CONFIG } from '../config/brand';
 
 const Sidebar = ({ isOpen, closeSidebar }) => {
     const navigate = useNavigate();
-    const { t } = useLanguage();
+    const { t, appLanguage } = useLanguage();
     const { currentUser, logout } = useAuth();
     const { getMenuItems } = usePanel();
 
@@ -22,7 +24,7 @@ const Sidebar = ({ isOpen, closeSidebar }) => {
             <div className="sidebar-header">
                 <div style={{ display: 'flex', alignItems: 'center', width: '100%', justifyContent: 'space-between' }}>
                     <div className="sidebar-logo" onClick={() => navigate('/dashboard')} style={{ cursor: 'pointer' }}>
-                        <img src="/logo.png" alt="BayFatura Logo" style={{ height: '72px', width: 'auto' }} />
+                        <img src="/logo.png" alt={`${BRAND_CONFIG.name} Logo`} style={{ height: '72px', width: 'auto' }} />
                     </div>
                     <button className="close-sidebar no-desktop" onClick={closeSidebar}>
                         <X size={20} />
@@ -64,7 +66,13 @@ const Sidebar = ({ isOpen, closeSidebar }) => {
                     </div>
                     <div className="info" style={{ flex: 1 }}>
                         <span className="name" style={{ fontSize: '0.85rem', fontWeight: '600', color: 'white' }}>{currentUser?.name || 'User'}</span>
-                        <span className="role" style={{ fontSize: '0.7rem', opacity: 0.6 }}>{currentUser?.role || t('role_admin')}</span>
+                        <span
+                            className="role"
+                            style={{ fontSize: '0.7rem', opacity: 0.7, textTransform: 'capitalize' }}
+                            title={currentUser?.role ? `role: ${currentUser.role}` : ''}
+                        >
+                            {getPlanLabel(currentUser?.plan, appLanguage)}
+                        </span>
                     </div>
                 </div>
 

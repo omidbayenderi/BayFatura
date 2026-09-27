@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'com.bayfatura.app',
-  appName: 'BayFatura',
+  appName: 'BayInvoice',
   webDir: 'dist',
   server: {
     androidScheme: 'https',
@@ -14,15 +14,15 @@ const config: CapacitorConfig = {
       launchAutoHide: true,
       launchShowDuration: 2000,
       launchFadeOutDuration: 400,
-      backgroundColor: '#6366f1',
+      backgroundColor: '#1A2436',
       androidScaleType: 'CENTER_CROP',
       showSpinner: false,
     },
 
     // ─── Status Bar ───────────────────────────────────────
     StatusBar: {
-      style: 'Dark',                // Açık arka plan → koyu ikonlar
-      backgroundColor: '#6366f1',
+      style: 'Light',               // Koyu arka plan → açık ikonlar
+      backgroundColor: '#1A2436',
       overlaysWebView: false,
     },
 

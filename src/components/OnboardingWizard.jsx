@@ -5,6 +5,7 @@ import { useLanguage } from '../context/LanguageContext';
 import { Building, Globe, CheckCircle2, ArrowRight, Phone, MapPin } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { usePanel } from '../context/PanelContext';
+import { BRAND_CONFIG } from '../config/brand';
 
 const OnboardingWizard = ({ onComplete }) => {
     const { companyProfile, updateProfile } = useInvoice();
@@ -138,7 +139,7 @@ const OnboardingWizard = ({ onComplete }) => {
                                     name="companyName" 
                                     value={formData.companyName} 
                                     onChange={handleChange}
-                                    placeholder={getLocalText('Örn: BayFatura Ltd.', 'z.B. Acme GmbH', 'e.g. Acme Corp')}
+                                    placeholder={getLocalText(`Örn: ${BRAND_CONFIG.name} Ltd.`, 'z.B. Acme GmbH', 'e.g. Acme Corp')}
                                     style={{ padding: '12px', fontSize: '1rem' }}
                                 />
                             </div>

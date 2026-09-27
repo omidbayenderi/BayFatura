@@ -36,7 +36,10 @@ export default defineConfig(({ mode }) => {
           manualChunks: {
             vendor: ['react', 'react-dom', 'react-router-dom'],
             firebase: ['firebase/app', 'firebase/auth', 'firebase/firestore', 'firebase/storage'],
-            ui: ['lucide-react', 'recharts', 'html2canvas', 'jspdf']
+            icons: ['lucide-react']
+            // recharts / html2canvas / jspdf are intentionally NOT bundled here —
+            // they're only imported by lazy-loaded routes (Forecasting, InvoiceView, NewInvoice, ...)
+            // so Vite splits them into their own async chunks, kept out of the landing page's payload.
           }
         }
       },

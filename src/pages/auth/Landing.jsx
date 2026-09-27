@@ -1,9 +1,10 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { Command, CheckCircle, Smartphone, Globe, Shield, Zap, ArrowRight, Star, Play, ChevronDown, Menu, X } from 'lucide-react';
+import { Command, CheckCircle, Smartphone, Globe, Shield, Zap, ArrowRight, Star, Play, ChevronDown, Menu, X, Landmark, ShieldCheck, Sparkles, Lock } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
+import { BRAND_CONFIG } from '../../config/brand';
 import '../../styles/auth-landing.css';
 
 const Landing = () => {
@@ -29,7 +30,10 @@ const Landing = () => {
             {/* --- Navbar --- */}
             <nav className="landing-nav">
                     <Link to="/" className="nav-brand" style={{ textDecoration: 'none' }}>
-                        <img src="/logo.png" alt="BayFatura Logo" style={{ height: '72px', width: 'auto' }} />
+                        <img src="/logo.png" alt={`${BRAND_CONFIG.name} Logo`} style={{ height: '72px', width: 'auto' }} />
+                        <span className="nav-brand-name">
+                            {BRAND_CONFIG.name.slice(0, 3)}<span className="text-gradient">{BRAND_CONFIG.name.slice(3)}</span>
+                        </span>
                     </Link>
                 <button className="mobile-menu-btn" onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}>
                     {isMobileMenuOpen ? <X size={28} color="#fff" /> : <Menu size={28} color="#fff" />}
@@ -75,12 +79,11 @@ const Landing = () => {
                         animate={{ opacity: 1, y: 0 }}
                         transition={{ duration: 0.8, ease: "easeOut" }}
                     >
-                        <span className="hero-badge">
-                            <Zap size={14} /> {t('multiIndustrySupport')}
+                        <span className="hero-badge hero-badge-compliance">
+                            🇪🇺 <Shield size={14} /> {t('heroComplianceBadge')}
                         </span>
                         <h1 className="hero-display-title">
-                            {t('heroTitle')} <br/>
-                            <span className="text-gradient">{t('heroSubtitle')}</span>
+                            {BRAND_CONFIG.tagline[appLanguage] || BRAND_CONFIG.tagline.en}
                         </h1>
                         <p className="hero-description">
                             {t('heroDesc')}
@@ -94,8 +97,63 @@ const Landing = () => {
                                 {t('tryInteractiveDemo')}
                             </button>
                         </div>
+                        <p className="hero-trust-line">{t('heroTrustNote')}</p>
                     </motion.div>
 
+                    <motion.div
+                        className="hero-showcase"
+                        initial={{ opacity: 0, y: 40 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.9, delay: 0.2, ease: "easeOut" }}
+                    >
+                        <div className="invoice-mockup">
+                            <div className="invoice-mockup-header">
+                                <div className="dots"><span /><span /><span /></div>
+                                <span className="invoice-mockup-title">{t('heroMockupTitle')}</span>
+                                <span className="invoice-mockup-stamp"><CheckCircle size={12} /> {t('heroMockupCompliant')}</span>
+                            </div>
+                            <div className="invoice-mockup-body">
+                                <div className="invoice-mockup-row invoice-mockup-row--head">
+                                    <span>{t('descriptionLabel') || 'Description'}</span>
+                                    <span>{t('totalPriceLabel') || 'Total'}</span>
+                                </div>
+                                <div className="invoice-mockup-row">
+                                    <span>Webentwicklung — Sprint 12</span>
+                                    <span>1.800,00 €</span>
+                                </div>
+                                <div className="invoice-mockup-row">
+                                    <span>Consulting (8h)</span>
+                                    <span>650,00 €</span>
+                                </div>
+                                <div className="invoice-mockup-row invoice-mockup-row--tax">
+                                    <span>MwSt. 19%</span>
+                                    <span>465,50 €</span>
+                                </div>
+                                <div className="invoice-mockup-row invoice-mockup-row--total">
+                                    <span>{t('grossTotalLabel') || 'Total'}</span>
+                                    <span>2.915,50 €</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <motion.div
+                            className="floating-badge floating-badge--matcher"
+                            initial={{ opacity: 0, x: -20 }}
+                            animate={{ opacity: 1, x: 0 }}
+                            transition={{ duration: 0.6, delay: 0.6 }}
+                        >
+                            <CheckCircle size={16} /> {t('heroMockupMatched')}
+                        </motion.div>
+
+                        <motion.div
+                            className="floating-badge floating-badge--vision"
+                            initial={{ opacity: 0, x: 20 }}
+                            animate={{ opacity: 1, x: 0 }}
+                            transition={{ duration: 0.6, delay: 0.8 }}
+                        >
+                            <Zap size={16} /> {t('heroMockupScanned')}
+                        </motion.div>
+                    </motion.div>
                 </div>
             </header>
 
@@ -113,6 +171,64 @@ const Landing = () => {
                 </div>
             </section>
 
+            {/* --- Positioning --- */}
+            <section className="landing-positioning-section">
+                <div className="container">
+                    <div className="positioning-layout">
+                        <motion.div
+                            initial={{ opacity: 0, y: 24 }}
+                            whileInView={{ opacity: 1, y: 0 }}
+                            viewport={{ once: true, margin: "-80px" }}
+                            transition={{ duration: 0.7 }}
+                            className="positioning-copy"
+                        >
+                            <span className="section-eyebrow">{t('positioningEyebrow')}</span>
+                            <h2 className="section-title positioning-title">{t('positioningTitle')}</h2>
+                            <p className="positioning-description">{t('positioningDesc')}</p>
+                            <div className="positioning-actions">
+                                <Link to="/login" className="positioning-primary-btn">
+                                    {t('getStartedFree')} <ArrowRight size={18} />
+                                </Link>
+                                <button onClick={handleLiveDemo} disabled={isDemoLoading} className="positioning-secondary-btn">
+                                    {t('tryInteractiveDemo')}
+                                </button>
+                            </div>
+                        </motion.div>
+
+                        <motion.div
+                            initial={{ opacity: 0, y: 24 }}
+                            whileInView={{ opacity: 1, y: 0 }}
+                            viewport={{ once: true, margin: "-80px" }}
+                            transition={{ duration: 0.7, delay: 0.1 }}
+                            className="positioning-card"
+                        >
+                            <div className="positioning-card-header">
+                                <div>
+                                    <span>{t('positioningCardLabel')}</span>
+                                    <strong>{t('positioningCardTitle')}</strong>
+                                </div>
+                                <Shield size={22} />
+                            </div>
+                            <div className="positioning-points">
+                                {[
+                                    ['positioningPoint1', Zap],
+                                    ['positioningPoint2', CheckCircle],
+                                    ['positioningPoint3', Globe],
+                                    ['positioningPoint4', Smartphone],
+                                ].map(([key, Icon]) => (
+                                    <div className="positioning-point" key={key}>
+                                        <div className="positioning-point-icon">
+                                            <Icon size={16} />
+                                        </div>
+                                        <span>{t(key)}</span>
+                                    </div>
+                                ))}
+                            </div>
+                        </motion.div>
+                    </div>
+                </div>
+            </section>
+
             {/* --- Bento Features --- */}
             <section id="features" className="landing-features-grid">
                 <div className="container">
@@ -122,30 +238,29 @@ const Landing = () => {
                     </div>
                     
                     <div className="features-container">
-                        <FeatureCard 
-                            icon={<Zap />} 
-                            title={t('feature1Title')} 
-                            desc={t('feature1Desc')}
+                        <FeatureCard
+                            icon={<Landmark />}
+                            title={t('pillarBankTitle')}
+                            desc={t('pillarBankDesc')}
+                            badge={t('pillarBankBadge')}
                         />
-                        <FeatureCard 
-                            icon={<Shield />} 
-                            title={t('feature5Title')} 
-                            desc={t('feature5Desc')}
+                        <FeatureCard
+                            icon={<ShieldCheck />}
+                            title={t('pillarComplianceTitle')}
+                            desc={t('pillarComplianceDesc')}
+                            badge={t('pillarComplianceBadge')}
                         />
-                        <FeatureCard 
-                            icon={<Globe />} 
-                            title={t('feature2Title')} 
-                            desc={t('feature2Desc')}
+                        <FeatureCard
+                            icon={<Sparkles />}
+                            title={t('pillarAiTitle')}
+                            desc={t('pillarAiDesc')}
+                            badge={t('pillarAiBadge')}
                         />
-                        <FeatureCard 
-                            icon={<Smartphone />} 
-                            title={t('feature3Title')} 
-                            desc={t('feature3Desc')}
-                        />
-                        <FeatureCard 
-                            icon={<CheckCircle />} 
-                            title={t('feature4Title')} 
-                            desc={t('feature4Desc')}
+                        <FeatureCard
+                            icon={<Lock />}
+                            title={t('pillarDataTitle')}
+                            desc={t('pillarDataDesc')}
+                            badge={t('pillarDataBadge')}
                         />
                     </div>
                 </div>
@@ -218,7 +333,7 @@ const Landing = () => {
                         >Cookie Einstellungen</button>
                     </div>
                     <div className="footer-copyright">
-                        © 2026 BayFatura. All rights reserved. | Made in PT
+                        © 2026 BayFatura. All rights reserved.
                     </div>
                 </div>
             </footer>
@@ -226,14 +341,18 @@ const Landing = () => {
     );
 };
 
-const FeatureCard = ({ icon, title, desc }) => (
-    <motion.div 
-        whileHover={{ scale: 1.02 }}
+const FeatureCard = ({ icon, title, desc, badge }) => (
+    <motion.div
+        initial={{ opacity: 0, y: 20 }}
+        whileInView={{ opacity: 1, y: 0 }}
+        viewport={{ once: true, margin: "-60px" }}
+        transition={{ duration: 0.5 }}
         className="feature-card-modern"
     >
         <div className="card-icon">{icon}</div>
         <h3 className="card-title">{title}</h3>
         <p className="card-description">{desc}</p>
+        {badge && <span className="card-mini-badge">{badge}</span>}
     </motion.div>
 );
 

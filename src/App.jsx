@@ -3,9 +3,6 @@ import { Routes, Route, Navigate } from 'react-router-dom';
 import Layout from './components/Layout';
 import ProtectedRoute from './components/ProtectedRoute';
 import { useAuth } from './context/AuthContext';
-import Dashboard from './pages/Dashboard';
-import NewInvoice from './pages/invoices/NewInvoice';
-import Archive from './pages/invoices/Archive';
 import { PanelProvider } from './context/PanelContext';
 import LoadingPage from './components/LoadingPage';
 import CookieConsent from './components/CookieConsent';
@@ -13,6 +10,9 @@ import AppInstallPrompt from './components/AppInstallPrompt';
 import { isNativePlatform } from './lib/platform';
 
 // Lazy-loaded pages (non-critical routes)
+const Dashboard = React.lazy(() => import('./pages/Dashboard'));
+const NewInvoice = React.lazy(() => import('./pages/invoices/NewInvoice'));
+const Archive = React.lazy(() => import('./pages/invoices/Archive'));
 const Settings = React.lazy(() => import('./pages/settings/Settings'));
 const ProfileSettings = React.lazy(() => import('./pages/settings/ProfileSettings'));
 const InvoiceView = React.lazy(() => import('./pages/invoices/InvoiceView'));
@@ -100,11 +100,11 @@ function App() {
         <Route element={<ProtectedRoute />}>
           <Route element={<Layout />}>
             <Route path="/notifications" element={<LazyRoute><Notifications /></LazyRoute>} />
-            <Route path="/dashboard" element={<Dashboard />} />
-            <Route path="/new" element={<NewInvoice />} />
+            <Route path="/dashboard" element={<LazyRoute><Dashboard /></LazyRoute>} />
+            <Route path="/new" element={<LazyRoute><NewInvoice /></LazyRoute>} />
             <Route path="/quotes" element={<LazyRoute><Quotes /></LazyRoute>} />
             <Route path="/quotes/new" element={<LazyRoute><NewQuote /></LazyRoute>} />
-            <Route path="/archive" element={<Archive />} />
+            <Route path="/archive" element={<LazyRoute><Archive /></LazyRoute>} />
             <Route path="/reports" element={<LazyRoute><Reports /></LazyRoute>} />
             <Route path="/expenses" element={<LazyRoute><Expenses /></LazyRoute>} />
             <Route path="/recurring" element={<LazyRoute><Recurring /></LazyRoute>} />
