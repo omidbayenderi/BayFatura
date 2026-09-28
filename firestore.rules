@@ -105,7 +105,7 @@ service cloud.firestore {
     // GoBD: a finalized (sealed) invoice's data must not change or disappear —
     // only a cancellation (Storno) invoice may be issued against it afterward.
     function notFinalized() {
-      return resource.data.isFinalized != true;
+      return !('isFinalized' in resource.data) || resource.data.isFinalized != true;
     }
 
     // GoBD retention: only draft invoices (never sent/issued) may ever be
@@ -113,7 +113,7 @@ service cloud.firestore {
     // issued is a legal document subject to statutory retention — deleting
     // it is only permitted via a super-admin (e.g. GDPR Art. 17 request).
     function isHardDeletableInvoice() {
-      return resource.data.status == 'draft';
+      return !('status' in resource.data) || resource.data.status == 'draft';
     }
 
     // =============================

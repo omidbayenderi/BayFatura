@@ -21,4 +21,10 @@ describe('Firestore security rules guardrails', () => {
     expect(rules).toContain('allow read: if isAuthenticated() && request.auth.uid == userId;');
     expect(rules).toContain('allow create, update, delete: if false;');
   });
+
+  test('invoice GoBD rules safely handle undefined fields and allow super admin operations', () => {
+    expect(rules).toContain("!('isFinalized' in resource.data) || resource.data.isFinalized != true");
+    expect(rules).toContain("!('status' in resource.data) || resource.data.status == 'draft'");
+    expect(rules).toContain('isSuperAdmin()');
+  });
 });
