@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useInvoice } from '../../context/InvoiceContext';
 import { useAuth } from '../../context/AuthContext';
-import { Plus, Trash2, Download, Receipt, Camera, Image as ImageIcon, X, Eye, FileSpreadsheet, Sparkles, Lock, RotateCcw } from 'lucide-react';
+import { Plus, Trash2, Download, Receipt, Camera, Image as ImageIcon, X, Eye, FileSpreadsheet, Sparkles, Lock, Package, RotateCcw, Calendar } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import { usePanel } from '../../context/PanelContext';
 import PremiumModal from '../../components/PremiumModal';
@@ -27,6 +27,31 @@ const Expenses = () => {
     const { isPro } = useAuth();
     const { showToast } = usePanel();
     const useNativeReceiptCapture = isNativePlatform();
+
+    // Adet / litre / kg / saat gibi ölçü birimleri (opsiyonel miktar girişi için)
+    const EXPENSE_UNITS = [
+        { code: 'pcs', labelKey: 'unitPcs' },
+        { code: 'kg', labelKey: 'unitKg' },
+        { code: 'l', labelKey: 'unitLitre' },
+        { code: 'm', labelKey: 'unitMeter' },
+        { code: 'm2', labelKey: 'unitSqm' },
+        { code: 'h', labelKey: 'unitHour' },
+        { code: 'd', labelKey: 'unitDay' },
+        { code: 'pack', labelKey: 'unitPack' },
+        { code: 'box', labelKey: 'unitBox' },
+        { code: 'km', labelKey: 'unitKm' }
+    ];
+
+    const locale = appLanguage === 'tr' ? 'tr-TR' : appLanguage === 'en' ? 'en-US' : 'de-DE';
+    const formatQty = (exp) => {
+        const raw = exp?.quantity;
+        if (raw == null || raw === '' || Number.isNaN(Number(raw))) return '';
+        const qty = Number(raw);
+        const unit = EXPENSE_UNITS.find(u => u.code === exp.unit);
+        const qtyText = Number.isInteger(qty) ? String(qty) : qty.toLocaleString(locale);
+        return `${qtyText} ${unit ? t(unit.labelKey) : (exp.unit || '')}`.trim();
+    };
+    const formatExpDate = (exp) => new Date(exp.date || exp.createdAt || Date.now()).toLocaleDateString(locale);
     
     const [showForm, setShowForm] = useState(false);
     const [isAddingCategory, setIsAddingCategory] = useState(false);
@@ -41,20 +66,44 @@ const Expenses = () => {
     const [formData, setFormData] = useState({
         title: '',
         amount: '',
+        quantity: '',
+        unit: 'pcs',
         category: 'spareParts',
         currency: 'EUR',
+        date: new Date().toISOString().split('T')[0],
         receiptImage: null
     });
 
     const activeExpenses = showTrash ? deletedExpenses : expenses;
 
+    const handleRestore = async (exp) => {
+        try {
+            const result = await restoreExpense(exp.id);
+            showToast(
+                result?.ghost
+                    ? (appLanguage === 'tr' ? 'Gider yerel önbellekten temizlendi' : 'Ausgabe aus dem lokalen Cache entfernt')
+                    : (appLanguage === 'tr' ? 'Gider geri yüklendi' : 'Ausgabe wiederhergestellt'),
+                'success'
+            );
+        } catch (err) {
+            showToast(appLanguage === 'tr' ? 'Gider geri yüklenemedi: ' + err.message : 'Ausgabe konnte nicht wiederhergestellt werden: ' + err.message, 'error');
+        }
+    };
+
     const handleSubmit = (e) => {
         e.preventDefault();
         saveExpense({
             ...formData,
-            amount: parseFloat(formData.amount)
+            amount: parseFloat(formData.amount),
+            quantity: formData.quantity === '' || formData.quantity == null ? null : Number(formData.quantity),
+            unit: formData.unit || 'pcs',
+            date: formData.date || new Date().toISOString().split('T')[0]
         });
-        setFormData({ title: '', amount: '', category: 'spareParts', currency: 'EUR', receiptImage: null });
+        setFormData({
+            title: '', amount: '', quantity: '', unit: 'pcs',
+            category: 'spareParts', currency: 'EUR',
+            date: new Date().toISOString().split('T')[0], receiptImage: null
+        });
         setShowForm(false);
         showToast(appLanguage === 'tr' ? 'Gider kaydedildi' : 'Ausgabe gespeichert', 'success');
     };
@@ -228,6 +277,40 @@ const Expenses = () => {
                                 >
                                     {CURRENCIES.map(c => <option key={c.code} value={c.code}>{c.label}</option>)}
                                 </select>
+                            </div>
+                        </div>
+                        <div className="form-row">
+                            <div className="form-group">
+                                <label>{t('date')}</label>
+                                <input
+                                    type="date"
+                                    className="form-input"
+                                    value={formData.date}
+                                    onChange={(e) => setFormData({ ...formData, date: e.target.value })}
+                                />
+                            </div>
+                            <div className="form-group" style={{ flex: 2 }}>
+                                <label>{t('quantity')} <span className="optional-label">({t('unit')})</span></label>
+                                <div style={{ display: 'flex', gap: '8px' }}>
+                                    <input
+                                        type="number"
+                                        min="0"
+                                        step="any"
+                                        className="form-input"
+                                        style={{ flex: 1 }}
+                                        placeholder="1"
+                                        value={formData.quantity}
+                                        onChange={(e) => setFormData({ ...formData, quantity: e.target.value })}
+                                    />
+                                    <select
+                                        className="form-input qty-unit-select"
+                                        style={{ width: '150px', flex: 'none' }}
+                                        value={formData.unit}
+                                        onChange={(e) => setFormData({ ...formData, unit: e.target.value })}
+                                    >
+                                        {EXPENSE_UNITS.map(u => <option key={u.code} value={u.code}>{t(u.labelKey)}</option>)}
+                                    </select>
+                                </div>
                             </div>
                         </div>
                         <div className="form-row">
@@ -411,7 +494,8 @@ const Expenses = () => {
             )}
 
             <div className="card">
-                <div className="table-scroll">
+                {/* Desktop table */}
+                <div className="table-scroll list-desktop-table">
                 <table className="modern-table">
                     <thead>
                         <tr>
@@ -426,22 +510,22 @@ const Expenses = () => {
                     <tbody>
                         {activeExpenses.map(exp => (
                             <tr key={exp.id}>
-                                <td>{new Date(exp.date).toLocaleDateString(appLanguage === 'tr' ? 'tr-TR' : appLanguage === 'en' ? 'en-US' : 'de-DE')}</td>
+                                <td>{formatExpDate(exp)}</td>
                                 <td><span className="badge" style={{ background: '#f1f5f9', color: '#475569' }}>{t(exp.category)}</span></td>
-                                <td><strong>{exp.title}</strong></td>
+                                <td>
+                                    <strong>{exp.title}</strong>
+                                    {formatQty(exp) && (
+                                        <div className="expense-item-qty">
+                                            <span className="expense-qty-chip"><Package size={11} /> {formatQty(exp)}</span>
+                                        </div>
+                                    )}
+                                </td>
                                 <td style={{ textAlign: 'center' }}>
                                     {exp.receiptImage ? (
-                                        <button
-                                            className="icon-btn"
-                                            title={t('viewReceipt')}
-                                            onClick={() => setViewReceipt(exp.receiptImage)}
-                                            style={{ color: 'var(--primary)' }}
-                                        >
+                                        <button className="icon-btn" title={t('viewReceipt')} onClick={() => setViewReceipt(exp.receiptImage)} style={{ color: 'var(--primary)' }}>
                                             <Receipt size={18} />
                                         </button>
-                                    ) : (
-                                        <span style={{ color: '#cbd5e1' }}>-</span>
-                                    )}
+                                    ) : <span style={{ color: '#cbd5e1' }}>-</span>}
                                 </td>
                                 <td style={{ textAlign: 'right', fontWeight: '600', color: 'var(--danger)' }}>
                                     - {new Intl.NumberFormat(appLanguage === 'tr' ? 'tr-TR' : appLanguage === 'en' ? 'en-US' : 'de-DE', { style: 'currency', currency: exp.currency || 'EUR' }).format(exp.amount)}
@@ -450,32 +534,62 @@ const Expenses = () => {
                                     <div className="table-actions" style={{ justifyContent: 'flex-end' }}>
                                         {showTrash ? (
                                             <>
-                                                <button className="icon-btn" style={{ color: '#10b981' }} title={appLanguage === 'tr' ? 'Geri Yükle' : 'Wiederherstellen'} onClick={() => { restoreExpense(exp.id); showToast(appLanguage === 'tr' ? 'Gider geri yüklendi' : 'Ausgabe wiederhergestellt', 'success'); }}>
-                                                    <RotateCcw size={18} />
-                                                </button>
-                                                <button className="icon-btn delete" title={appLanguage === 'tr' ? 'Kalıcı Olarak Sil' : 'Endgültig löschen'} onClick={() => setDeletePermanentConfirm(exp)}>
-                                                    <Trash2 size={18} />
-                                                </button>
+                                                <button className="icon-btn" style={{ color: '#10b981' }} onClick={() => handleRestore(exp)}><RotateCcw size={18} /></button>
+                                                <button className="icon-btn delete" onClick={() => setDeletePermanentConfirm(exp)}><Trash2 size={18} /></button>
                                             </>
                                         ) : (
-                                            <button className="icon-btn delete" onClick={() => setDeleteConfirm(exp)}>
-                                                <Trash2 size={18} />
-                                            </button>
+                                            <button className="icon-btn delete" onClick={() => setDeleteConfirm(exp)}><Trash2 size={18} /></button>
                                         )}
                                     </div>
                                 </td>
                             </tr>
                         ))}
                         {activeExpenses.length === 0 && (
-                            <tr>
-                                <td colSpan="6" style={{ textAlign: 'center', padding: '40px', color: '#94a3b8' }}>
-                                    <Receipt size={40} style={{ marginBottom: '12px', opacity: 0.3 }} /><br />
-                                    {showTrash ? (appLanguage === 'tr' ? "Çöp kutusu boş!" : "Papierkorb leer!") : t('noData')}
-                                </td>
-                            </tr>
+                            <tr><td colSpan="6" style={{ textAlign: 'center', padding: '40px', color: '#94a3b8' }}>
+                                <Receipt size={40} style={{ marginBottom: '12px', opacity: 0.3 }} /><br />
+                                {showTrash ? (appLanguage === 'tr' ? "Çöp kutusu boş!" : "Papierkorb leer!") : t('noData')}
+                            </td></tr>
                         )}
                     </tbody>
                 </table>
+                </div>
+                {/* Mobile cards */}
+                <div className="list-mobile-cards">
+                    {activeExpenses.length === 0 && (
+                        <div className="lmc-empty">{showTrash ? (appLanguage === 'tr' ? 'Çöp kutusu boş!' : 'Papierkorb leer!') : t('noData')}</div>
+                    )}
+                    {activeExpenses.map(exp => (
+                        <div key={exp.id} className="lmc-row">
+                            <div className="lmc-top">
+                                <div>
+                                    <span className="lmc-title">{exp.title}</span>
+                                    <span className="badge lmc-badge" style={{ background: '#f1f5f9', color: '#475569' }}>{t(exp.category)}</span>
+                                    {formatQty(exp) && (
+                                        <span className="badge lmc-badge expense-qty-badge"><Package size={11} /> {formatQty(exp)}</span>
+                                    )}
+                                </div>
+                                <div className="lmc-actions">
+                                    {exp.receiptImage && (
+                                        <button className="icon-btn" onClick={() => setViewReceipt(exp.receiptImage)} style={{ color: 'var(--primary)' }}><Receipt size={18} /></button>
+                                    )}
+                                    {showTrash ? (
+                                        <>
+                                            <button className="icon-btn" style={{ color: '#10b981' }} onClick={() => handleRestore(exp)}><RotateCcw size={18} /></button>
+                                            <button className="icon-btn delete" onClick={() => setDeletePermanentConfirm(exp)}><Trash2 size={18} /></button>
+                                        </>
+                                    ) : (
+                                        <button className="icon-btn delete" onClick={() => setDeleteConfirm(exp)}><Trash2 size={18} /></button>
+                                    )}
+                                </div>
+                            </div>
+                            <div className="lmc-bottom">
+                                <span className="lmc-date"><Calendar size={12} /> {formatExpDate(exp)}</span>
+                                <span className="lmc-amount" style={{ color: 'var(--danger)' }}>
+                                    - {new Intl.NumberFormat(appLanguage === 'tr' ? 'tr-TR' : appLanguage === 'en' ? 'en-US' : 'de-DE', { style: 'currency', currency: exp.currency || 'EUR' }).format(exp.amount)}
+                                </span>
+                            </div>
+                        </div>
+                    ))}
                 </div>
             </div>
 
@@ -508,7 +622,21 @@ const Expenses = () => {
             <ConfirmDialog
                 isOpen={!!deleteConfirm}
                 onClose={() => setDeleteConfirm(null)}
-                onConfirm={() => { deleteExpense(deleteConfirm.id); setDeleteConfirm(null); showToast(appLanguage === 'tr' ? 'Gider çöp kutusuna taşındı' : 'Ausgabe in den Papierkorb verschoben', 'info'); }}
+                onConfirm={async () => {
+                    const target = deleteConfirm;
+                    setDeleteConfirm(null);
+                    try {
+                        const result = await deleteExpense(target.id);
+                        showToast(
+                            result?.ghost
+                                ? (appLanguage === 'tr' ? 'Gider yerel önbellekten temizlendi' : 'Ausgabe aus dem lokalen Cache entfernt')
+                                : (appLanguage === 'tr' ? 'Gider çöp kutusuna taşındı' : 'Ausgabe in den Papierkorb verschoben'),
+                            'info'
+                        );
+                    } catch (err) {
+                        showToast(appLanguage === 'tr' ? 'Gider silinemedi: ' + err.message : 'Ausgabe konnte nicht gelöscht werden: ' + err.message, 'error');
+                    }
+                }}
                 title={appLanguage === 'tr' ? 'Gider Silme' : 'Ausgabe löschen'}
                 message={deleteConfirm ? (appLanguage === 'tr' ? `Bu gideri (${deleteConfirm.title}) silmek istediğinize emin misiniz?` : `Möchten Sie diese Ausgabe (${deleteConfirm.title}) wirklich löschen?`) : ''}
                 confirmText={t('delete')}
@@ -519,7 +647,21 @@ const Expenses = () => {
             <ConfirmDialog
                 isOpen={!!deletePermanentConfirm}
                 onClose={() => setDeletePermanentConfirm(null)}
-                onConfirm={() => { deleteExpensePermanently(deletePermanentConfirm.id); setDeletePermanentConfirm(null); showToast(appLanguage === 'tr' ? 'Gider kalıcı olarak silindi' : 'Ausgabe endgültig gelöscht', 'success'); }}
+                onConfirm={async () => {
+                    const target = deletePermanentConfirm;
+                    setDeletePermanentConfirm(null);
+                    try {
+                        const result = await deleteExpensePermanently(target.id);
+                        showToast(
+                            result?.ghost
+                                ? (appLanguage === 'tr' ? 'Gider yerel önbellekten temizlendi' : 'Ausgabe aus dem lokalen Cache entfernt')
+                                : (appLanguage === 'tr' ? 'Gider kalıcı olarak silindi' : 'Ausgabe endgültig gelöscht'),
+                            'success'
+                        );
+                    } catch (err) {
+                        showToast(appLanguage === 'tr' ? 'Gider kalıcı olarak silinemedi: ' + err.message : 'Ausgabe konnte nicht endgültig gelöscht werden: ' + err.message, 'error');
+                    }
+                }}
                 title={appLanguage === 'tr' ? 'Kalıcı Olarak Sil' : 'Endgültig löschen'}
                 message={deletePermanentConfirm ? (appLanguage === 'tr' ? `Bu gider (${deletePermanentConfirm.title}) kalıcı olarak silinecek. Bu işlem geri alınamaz!` : `Diese Ausgabe (${deletePermanentConfirm.title}) wird endgültig gelöscht. Dies kann nicht rückgängig gemacht werden!`) : ''}
                 confirmText={appLanguage === 'tr' ? 'Kalıcı Sil' : 'Löschen'}

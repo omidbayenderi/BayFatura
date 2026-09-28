@@ -2,7 +2,7 @@ import React, { useRef, useEffect, useState } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useInvoice } from '../../context/InvoiceContext';
 import InvoicePaper from '../../components/InvoicePaper';
-import { Download, ArrowLeft, Trash2, ArrowRightCircle, Edit, MessageCircle, FileCode, Building2, Loader2 } from 'lucide-react';
+import { Download, ArrowLeft, Trash2, ArrowRightCircle, Edit, MessageCircle, FileCode, Building2, Loader2, Lock, ShieldCheck } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
@@ -35,8 +35,8 @@ const InvoiceSkeleton = () => (
 const InvoiceView = ({ type = 'invoice' }) => {
     const { id } = useParams();
     const navigate = useNavigate();
-    const { invoices, quotes, deleteInvoice, deleteQuote, saveInvoice, companyProfile, loading } = useInvoice();
-    const { t } = useLanguage();
+    const { invoices, quotes, deleteInvoice, deleteQuote, saveInvoice, finalizeInvoice, companyProfile, loading } = useInvoice();
+    const { t, invoiceLanguage, appLanguage } = useLanguage();
     const invoiceRef = useRef();
     const [searchParams] = useSearchParams();
     const [isLoading, setIsLoading] = useState(true);
@@ -146,6 +146,21 @@ const InvoiceView = ({ type = 'invoice' }) => {
             const deleteFunc = type === 'quote' ? deleteQuote : deleteInvoice;
             await deleteFunc(invoice.id);
             navigate(type === 'quote' ? '/quotes' : '/archive');
+        }
+    };
+
+    // GoBD: finalizing seals the invoice — no further edits or deletes are
+    // possible afterward, enforced both here and in firestore.rules.
+    const handleFinalize = async () => {
+        const confirmMsg = appLanguage === 'tr'
+            ? `Bu fatura (${invoice.invoiceNumber}) GoBD gereği kesinleştirilecek ve bundan sonra düzenlenemeyecek veya silinemeyecek. Sadece bir Storno/İptal Faturası kesebilirsiniz. Devam edilsin mi?`
+            : `Diese Rechnung (${invoice.invoiceNumber}) wird gemäß GoBD versiegelt und kann danach nicht mehr bearbeitet oder gelöscht werden. Nur eine Storno-Rechnung ist danach möglich. Fortfahren?`;
+        if (!window.confirm(confirmMsg)) return;
+        try {
+            await finalizeInvoice(invoice.id);
+        } catch (err) {
+            console.error('Finalize failed:', err);
+            alert(appLanguage === 'tr' ? 'Kesinleştirme başarısız: ' + err.message : 'Versiegelung fehlgeschlagen: ' + err.message);
         }
     };
 
@@ -269,7 +284,9 @@ const InvoiceView = ({ type = 'invoice' }) => {
         footerPayment: `Bank: ${companyProfile.bankName || sender.bankName}\nIBAN: ${companyProfile.iban || sender.iban}\n${invoice.paymentTerms || companyProfile.paymentTerms || ''}`,
         footerNote: invoice.footerNote,
 
+        recipientType: invoice.recipientType,
         recipientName: invoice.recipientName,
+        recipientContactPerson: invoice.recipientContactPerson || '',
         recipientStreet: invoice.recipientStreet,
         recipientHouseNum: invoice.recipientHouseNum,
         recipientZip: invoice.recipientZip,
@@ -282,7 +299,7 @@ const InvoiceView = ({ type = 'invoice' }) => {
         leistungsdatum: invoice.leistungsdatum || '',
         currency: invoice.currency || 'EUR',
         taxRate: invoice.taxRate || (isPortugal ? 23 : 19),
-        language: invoice.language,
+        language: invoiceLanguage || invoice.language,
 
         // Compliance fields
         senderCountry: companyProfile.country || 'PT',
@@ -321,7 +338,15 @@ const InvoiceView = ({ type = 'invoice' }) => {
                         <ArrowLeft />
                     </button>
                     <div>
-                        <h1>{type === 'quote' ? t('quoteDetails') : t('invoiceDetails')}</h1>
+                        <h1 style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                            {type === 'quote' ? t('quoteDetails') : t('invoiceDetails')}
+                            {invoice.isFinalized && (
+                                <span title={appLanguage === 'tr' ? 'GoBD gereği kesinleştirildi — düzenlenemez' : 'Gemäß GoBD versiegelt — nicht mehr bearbeitbar'}
+                                    style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '0.7rem', fontWeight: '700', color: '#15803d', background: '#15803d15', border: '1px solid #15803d40', padding: '3px 10px', borderRadius: '100px' }}>
+                                    <Lock size={12} /> GoBD
+                                </span>
+                            )}
+                        </h1>
                         <p>{invoice.invoiceNumber} - {invoice.recipientName}</p>
                     </div>
                 </div>
@@ -382,11 +407,22 @@ const InvoiceView = ({ type = 'invoice' }) => {
                             {t('convertToInvoice')}
                         </button>
                     )}
-                    <button className="secondary-btn" onClick={() => navigate(`/${type}/${invoice.id}/edit`)}>
+                    {type === 'invoice' && !invoice.isFinalized && (
+                        <button className="secondary-btn" onClick={handleFinalize} title={appLanguage === 'tr' ? 'Faturayı Kesinleştir (GoBD Mührü)' : 'Rechnung finalisieren (GoBD-Siegel)'}
+                            style={{ borderColor: '#15803d', color: '#15803d' }}>
+                            <ShieldCheck size={20} />
+                            {appLanguage === 'tr' ? 'Kesinleştir' : 'Finalisieren'}
+                        </button>
+                    )}
+                    <button className="secondary-btn" onClick={() => navigate(`/${type}/${invoice.id}/edit`)} disabled={invoice.isFinalized}
+                        title={invoice.isFinalized ? (appLanguage === 'tr' ? 'GoBD gereği kesinleştirildi — düzenlenemez' : 'Gemäß GoBD versiegelt — nicht mehr bearbeitbar') : undefined}
+                        style={invoice.isFinalized ? { opacity: 0.5, cursor: 'not-allowed' } : undefined}>
                         <Edit size={20} />
                         {t('edit')}
                     </button>
-                    <button className="secondary-btn delete-hover delete-danger-btn" onClick={handleDelete}>
+                    <button className="secondary-btn delete-hover delete-danger-btn" onClick={handleDelete} disabled={invoice.isFinalized}
+                        title={invoice.isFinalized ? (appLanguage === 'tr' ? 'GoBD gereği kesinleştirildi — silinemez' : 'Gemäß GoBD versiegelt — nicht löschbar') : undefined}
+                        style={invoice.isFinalized ? { opacity: 0.5, cursor: 'not-allowed' } : undefined}>
                         <Trash2 size={20} />
                         {t('delete')}
                     </button>

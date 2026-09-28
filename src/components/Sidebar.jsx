@@ -24,7 +24,7 @@ const Sidebar = ({ isOpen, closeSidebar }) => {
             <div className="sidebar-header">
                 <div style={{ display: 'flex', alignItems: 'center', width: '100%', justifyContent: 'space-between' }}>
                     <div className="sidebar-logo" onClick={() => navigate('/dashboard')} style={{ cursor: 'pointer' }}>
-                        <img src="/logo.png" alt={`${BRAND_CONFIG.name} Logo`} style={{ height: '72px', width: 'auto' }} />
+                        <img src="/logo-panel.png" alt={`${BRAND_CONFIG.name} Logo`} style={{ height: '56px', width: 'auto' }} />
                     </div>
                     <button className="close-sidebar no-desktop" onClick={closeSidebar}>
                         <X size={20} />

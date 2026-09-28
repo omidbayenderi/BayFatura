@@ -255,6 +255,29 @@ const Archive = () => {
 
     const activeInvoices = showTrash ? deletedInvoices : invoices;
 
+    // GoBD: only invoices that were never sent/issued (still a draft) may be
+    // hard-deleted. Sent/paid/otherwise-issued invoices are legal documents
+    // subject to statutory retention — enforced here for UX and again
+    // server-side in firestore.rules (isHardDeletableInvoice).
+    const canHardDelete = (inv) => inv.status === 'draft' && !inv.isFinalized;
+    const hardDeleteBlockedTitle = appLanguage === 'tr'
+        ? 'GoBD yasal saklama yükümlülüğü gereği resmi faturalar kalıcı olarak silinemez; yalnızca Storno yapılabilir'
+        : 'Gemäß GoBD-Aufbewahrungspflicht können ausgestellte Rechnungen nicht endgültig gelöscht werden — nur eine Stornorechnung ist möglich';
+
+    const handleRestore = async (inv) => {
+        try {
+            const result = await restoreInvoice(inv.id);
+            showToast(
+                result?.ghost
+                    ? (appLanguage === 'tr' ? 'Fatura yerel önbellekten temizlendi' : 'Rechnung aus dem lokalen Cache entfernt')
+                    : (appLanguage === 'tr' ? 'Fatura geri yüklendi' : 'Rechnung wiederhergestellt'),
+                'success'
+            );
+        } catch (err) {
+            showToast(appLanguage === 'tr' ? 'Fatura geri yüklenemedi: ' + err.message : 'Rechnung konnte nicht wiederhergestellt werden: ' + err.message, 'error');
+        }
+    };
+
     // Detect overdue invoices (sent but not paid, date > 30 days ago)
     const isOverdue = (inv) => {
         if (inv.status === 'paid' || inv.status === 'draft') return false;
@@ -429,7 +452,8 @@ const Archive = () => {
 
                 {/* ─── Table ─── */}
                 <div className="card card-no-padding">
-                    <div className="table-scroll">
+                    {/* Desktop table */}
+                    <div className="table-scroll list-desktop-table">
                     <table className="modern-table table-no-radius">
                         <thead>
                             <tr>
@@ -491,10 +515,13 @@ const Archive = () => {
                                             <div className="table-actions">
                                                 {showTrash ? (
                                                     <>
-                                                        <button className="icon-btn" style={{ color: '#10b981' }} title={appLanguage === 'tr' ? 'Geri Yükle' : 'Wiederherstellen'} onClick={() => { restoreInvoice(inv.id); showToast(appLanguage === 'tr' ? 'Fatura geri yüklendi' : 'Rechnung wiederhergestellt', 'success'); }}>
+                                                        <button className="icon-btn" style={{ color: '#10b981' }} title={appLanguage === 'tr' ? 'Geri Yükle' : 'Wiederherstellen'} onClick={() => handleRestore(inv)}>
                                                              <RotateCcw size={18} />
                                                         </button>
-                                                        <button className="icon-btn delete" title={appLanguage === 'tr' ? 'Kalıcı Olarak Sil' : 'Endgültig löschen'} onClick={() => setDeletePermanentConfirm(inv)}>
+                                                        <button className="icon-btn delete" disabled={!canHardDelete(inv)}
+                                                            title={canHardDelete(inv) ? (appLanguage === 'tr' ? 'Kalıcı Olarak Sil' : 'Endgültig löschen') : hardDeleteBlockedTitle}
+                                                            style={!canHardDelete(inv) ? { opacity: 0.4, cursor: 'not-allowed' } : undefined}
+                                                            onClick={() => canHardDelete(inv) && setDeletePermanentConfirm(inv)}>
                                                             <Trash2 size={18} />
                                                         </button>
                                                     </>
@@ -507,13 +534,13 @@ const Archive = () => {
                                                                 <Bell size={16} />
                                                             </button>
                                                         )}
-                                                        <button className="icon-btn" title={t('editInvoice')} onClick={() => navigate(`/invoice/${inv.id}/edit`)}>
+                                                        <button className="icon-btn" title={inv.isFinalized ? (appLanguage === 'tr' ? 'GoBD gereği kesinleştirildi' : 'Gemäß GoBD versiegelt') : t('editInvoice')} disabled={inv.isFinalized} style={inv.isFinalized ? { opacity: 0.4, cursor: 'not-allowed' } : undefined} onClick={() => navigate(`/invoice/${inv.id}/edit`)}>
                                                             <Edit size={18} />
                                                         </button>
                                                         <button className="icon-btn" title={t('viewInvoice')} onClick={() => navigate(`/invoice/${inv.id}`)}>
                                                             <Eye size={18} />
                                                         </button>
-                                                        <button className="icon-btn delete" title={t('delete')} onClick={() => setDeleteConfirm(inv)}>
+                                                        <button className="icon-btn delete" title={inv.isFinalized ? (appLanguage === 'tr' ? 'GoBD gereği kesinleştirildi' : 'Gemäß GoBD versiegelt') : t('delete')} disabled={inv.isFinalized} style={inv.isFinalized ? { opacity: 0.4, cursor: 'not-allowed' } : undefined} onClick={() => setDeleteConfirm(inv)}>
                                                             <Trash2 size={18} />
                                                         </button>
                                                     </>
@@ -534,13 +561,78 @@ const Archive = () => {
                         </tbody>
                     </table>
                     </div>
+                    {/* Mobile cards */}
+                    <div className="list-mobile-cards">
+                        {filtered.length === 0 && (
+                            <div className="lmc-empty">{showTrash ? (appLanguage === 'tr' ? 'Çöp kutusu boş!' : 'Papierkorb leer!') : t('noInvoicesFound')}</div>
+                        )}
+                        {filtered.map(inv => {
+                            const overdue = isOverdue(inv);
+                            const stat = STATUSES[inv.status || 'draft'] || STATUSES.draft;
+                            return (
+                                <div key={inv.id} className={`lmc-row${overdue && inv.status !== 'paid' ? ' lmc-row-overdue' : ''}`}>
+                                    <div className="lmc-top">
+                                        <div>
+                                            <span className="lmc-chip">{inv.invoiceNumber}</span>
+                                            <span className="lmc-title">{inv.recipientName}</span>
+                                        </div>
+                                        <select className="status-select status-select-custom" value={inv.status || 'draft'}
+                                            onChange={(e) => updateInvoiceStatus(inv.id, e.target.value)}
+                                            style={{ backgroundColor: stat.color + '20', color: stat.color, borderColor: 'transparent', padding: '4px 8px', borderRadius: '6px', fontSize: '12px', fontWeight: '600', appearance: 'none', WebkitAppearance: 'none' }}>
+                                            <option value="draft">{t('draft')}</option>
+                                            <option value="sent">{t('sent')}</option>
+                                            <option value="paid">{t('paid')}</option>
+                                            <option value="partial">{t('partial')}</option>
+                                            <option value="overdue">{t('overdue')}</option>
+                                        </select>
+                                    </div>
+                                    <div className="lmc-bottom">
+                                        <span className="lmc-date">{new Date(inv.date).toLocaleDateString(locale)}</span>
+                                        <span className="lmc-amount" style={{ color: overdue && inv.status !== 'paid' ? '#ef4444' : undefined }}>{formatMoney(inv.total, inv.currency)}</span>
+                                    </div>
+                                    <div className="lmc-actions lmc-actions-row">
+                                        {showTrash ? (
+                                            <>
+                                                <button className="icon-btn" style={{ color: '#10b981' }} onClick={() => handleRestore(inv)}><RotateCcw size={18} /></button>
+                                                <button className="icon-btn delete" disabled={!canHardDelete(inv)}
+                                                    title={canHardDelete(inv) ? undefined : hardDeleteBlockedTitle}
+                                                    style={!canHardDelete(inv) ? { opacity: 0.4, cursor: 'not-allowed' } : undefined}
+                                                    onClick={() => canHardDelete(inv) && setDeletePermanentConfirm(inv)}><Trash2 size={18} /></button>
+                                            </>
+                                        ) : (
+                                            <>
+                                                {overdue && inv.status !== 'paid' && <button className="icon-btn icon-btn-reminder" onClick={() => setReminderInvoice(inv)}><Bell size={16} /></button>}
+                                                <button className="icon-btn" disabled={inv.isFinalized} style={inv.isFinalized ? { opacity: 0.4, cursor: 'not-allowed' } : undefined} onClick={() => navigate(`/invoice/${inv.id}/edit`)}><Edit size={18} /></button>
+                                                <button className="icon-btn" onClick={() => navigate(`/invoice/${inv.id}`)}><Eye size={18} /></button>
+                                                <button className="icon-btn delete" disabled={inv.isFinalized} style={inv.isFinalized ? { opacity: 0.4, cursor: 'not-allowed' } : undefined} onClick={() => setDeleteConfirm(inv)}><Trash2 size={18} /></button>
+                                            </>
+                                        )}
+                                    </div>
+                                </div>
+                            );
+                        })}
+                    </div>
                 </div>
             </div>
 
             <ConfirmDialog
                 isOpen={!!deleteConfirm}
                 onClose={() => setDeleteConfirm(null)}
-                onConfirm={() => { deleteInvoice(deleteConfirm.id); setDeleteConfirm(null); showToast(appLanguage === 'tr' ? 'Fatura çöp kutusuna taşındı' : 'Rechnung in den Papierkorb verschoben', 'info'); }}
+                onConfirm={async () => {
+                    const target = deleteConfirm;
+                    setDeleteConfirm(null);
+                    try {
+                        const result = await deleteInvoice(target.id);
+                        showToast(
+                            result?.ghost
+                                ? (appLanguage === 'tr' ? 'Fatura yerel önbellekten temizlendi' : 'Rechnung aus dem lokalen Cache entfernt')
+                                : (appLanguage === 'tr' ? 'Fatura çöp kutusuna taşındı' : 'Rechnung in den Papierkorb verschoben'),
+                            'info'
+                        );
+                    } catch (err) {
+                        showToast(appLanguage === 'tr' ? 'Fatura silinemedi: ' + err.message : 'Rechnung konnte nicht gelöscht werden: ' + err.message, 'error');
+                    }
+                }}
                 title={t('invoiceDeletionTitle')}
                 message={deleteConfirm ? t('invoiceDeletionMsg').replace('{number}', deleteConfirm.invoiceNumber) : ''}
                 confirmText={t('delete')}
@@ -551,7 +643,21 @@ const Archive = () => {
             <ConfirmDialog
                 isOpen={!!deletePermanentConfirm}
                 onClose={() => setDeletePermanentConfirm(null)}
-                onConfirm={() => { deleteInvoicePermanently(deletePermanentConfirm.id); setDeletePermanentConfirm(null); showToast(appLanguage === 'tr' ? 'Fatura kalıcı olarak silindi' : 'Rechnung endgültig gelöscht', 'success'); }}
+                onConfirm={async () => {
+                    const target = deletePermanentConfirm;
+                    setDeletePermanentConfirm(null);
+                    try {
+                        const result = await deleteInvoicePermanently(target.id);
+                        showToast(
+                            result?.ghost
+                                ? (appLanguage === 'tr' ? 'Fatura yerel önbellekten temizlendi' : 'Rechnung aus dem lokalen Cache entfernt')
+                                : (appLanguage === 'tr' ? 'Fatura kalıcı olarak silindi' : 'Rechnung endgültig gelöscht'),
+                            'success'
+                        );
+                    } catch (err) {
+                        showToast(appLanguage === 'tr' ? 'Fatura kalıcı olarak silinemedi: ' + err.message : 'Rechnung konnte nicht endgültig gelöscht werden: ' + err.message, 'error');
+                    }
+                }}
                 title={appLanguage === 'tr' ? 'Kalıcı Olarak Sil' : 'Endgültig löschen'}
                 message={deletePermanentConfirm ? (appLanguage === 'tr' ? `Bu fatura (${deletePermanentConfirm.invoiceNumber}) kalıcı olarak silinecek. Bu işlem geri alınamaz!` : `Diese Rechnung (${deletePermanentConfirm.invoiceNumber}) wird endgültig gelöscht. Dies kann nicht rückgängig gemacht werden!`) : ''}
                 confirmText={appLanguage === 'tr' ? 'Kalıcı Sil' : 'Löschen'}

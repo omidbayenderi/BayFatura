@@ -13,21 +13,23 @@ import { useAuth } from '../../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
 
 const EMPTY_CUSTOMER = {
-    name: '', email: '', phone: '', company: '',
+    type: 'individual', name: '', email: '', phone: '', company: '',
     street: '', houseNum: '', zip: '', city: '', country: '',
     vatId: '', notes: ''
 };
 
 const CustomerModal = ({ customer, onClose, onSave }) => {
     const { t } = useLanguage();
-    const [form, setForm] = useState(customer || EMPTY_CUSTOMER);
+    const [form, setForm] = useState({ ...EMPTY_CUSTOMER, ...(customer || {}) });
     const [isSaving, setIsSaving] = useState(false);
+    const isCompany = form.type === 'company';
 
     const handleChange = (e) => setForm(prev => ({ ...prev, [e.target.name]: e.target.value }));
 
     const handleSubmit = async (e) => {
         e.preventDefault();
-        if (!form.name.trim()) return;
+        const requiredField = isCompany ? form.company : form.name;
+        if (!requiredField?.trim()) return;
         setIsSaving(true);
         await onSave(form);
         onClose();
@@ -63,16 +65,45 @@ const CustomerModal = ({ customer, onClose, onSave }) => {
 
                 {/* Form */}
                  <form onSubmit={handleSubmit} className="customer-modal-form">
-                     <div className="form-row">
-                         <div className="form-group form-group-flex2">
-                             <label>{t('fullName')} *</label>
-                             <input className="form-input" required name="name" value={form.name} onChange={handleChange} placeholder="Max Mustermann" />
-                         </div>
-                         <div className="form-group">
-                             <label>{t('company')}</label>
-                             <input className="form-input" name="company" value={form.company} onChange={handleChange} placeholder="GmbH / AG" />
+                     <div className="form-group">
+                         <div style={{ display: 'flex', gap: '4px', padding: '4px', background: 'rgba(255,255,255,0.04)', borderRadius: '10px' }}>
+                             {['individual', 'company'].map(opt => (
+                                 <button
+                                     key={opt}
+                                     type="button"
+                                     onClick={() => setForm(prev => ({ ...prev, type: opt }))}
+                                     style={{
+                                         flex: 1, padding: '8px 12px', borderRadius: '7px', border: 'none', cursor: 'pointer',
+                                         fontSize: '0.85rem', fontWeight: '600',
+                                         background: form.type === opt ? 'var(--primary)' : 'transparent',
+                                         color: form.type === opt ? '#fff' : 'var(--text-secondary)',
+                                         transition: 'all 0.15s ease',
+                                     }}
+                                 >
+                                     {opt === 'individual' ? t('customerTypeIndividual') : t('customerTypeCompany')}
+                                 </button>
+                             ))}
                          </div>
                      </div>
+                     {isCompany ? (
+                         <div className="form-row">
+                             <div className="form-group form-group-flex2">
+                                 <label>{t('company')} *</label>
+                                 <input className="form-input" required name="company" value={form.company} onChange={handleChange} placeholder="Acme GmbH" />
+                             </div>
+                             <div className="form-group">
+                                 <label>{t('vatId')}</label>
+                                 <input className="form-input" name="vatId" value={form.vatId} onChange={handleChange} placeholder="DE123456789" />
+                             </div>
+                         </div>
+                     ) : (
+                         <div className="form-row">
+                             <div className="form-group form-group-flex2">
+                                 <label>{t('fullName')} *</label>
+                                 <input className="form-input" required name="name" value={form.name} onChange={handleChange} placeholder="Max Mustermann" />
+                             </div>
+                         </div>
+                     )}
                      <div className="form-row">
                          <div className="form-group">
                              <label>{t('email')}</label>
@@ -107,11 +138,15 @@ const CustomerModal = ({ customer, onClose, onSave }) => {
                              <input className="form-input" name="country" value={form.country} onChange={handleChange} placeholder="DE" />
                          </div>
                      </div>
-                     <div className="form-row">
-                         <div className="form-group">
-                             <label>{t('vatId')}</label>
-                             <input className="form-input" name="vatId" value={form.vatId} onChange={handleChange} placeholder="DE123456789" />
+                     {isCompany && (
+                         <div className="form-row">
+                             <div className="form-group form-group-flex2">
+                                 <label>{t('contactPerson')} ({t('optional')})</label>
+                                 <input className="form-input" name="name" value={form.name} onChange={handleChange} placeholder="Max Mustermann" />
+                             </div>
                          </div>
+                     )}
+                     <div className="form-row">
                          <div className="form-group form-group-flex2">
                              <label>{t('notes')}</label>
                              <input className="form-input" name="notes" value={form.notes} onChange={handleChange} />
@@ -186,15 +221,20 @@ const Customers = () => {
     };
 
     const handleCreateInvoice = (customer) => {
+        const isCompanyCustomer = customer.type === 'company';
         navigate('/new', {
             state: {
                 prefill: {
-                    recipientName: customer.name,
+                    recipientType: customer.type || 'individual',
+                    recipientName: (isCompanyCustomer ? customer.company : customer.name) || customer.name,
+                    recipientContactPerson: isCompanyCustomer ? (customer.name || '') : '',
                     recipientId: customer.id,
                     recipientStreet: customer.street,
                     recipientHouseNum: customer.houseNum,
                     recipientZip: customer.zip,
                     recipientCity: customer.city,
+                    recipientCountry: customer.country,
+                    recipientVatId: customer.vatId,
                     recipientEmail: customer.email,
                 }
             }
@@ -368,7 +408,9 @@ const Customers = () => {
                 <div className="customers-grid">
                      {filtered.map((customer, idx) => {
                          const stats = getCustomerStats(customer);
-                         const initials = customer.name?.split(' ').map(w => w[0]).slice(0, 2).join('').toUpperCase() || '?';
+                         const isCompanyCard = customer.type === 'company';
+                         const primaryLabel = (isCompanyCard ? customer.company : customer.name) || customer.name || customer.company;
+                         const initials = primaryLabel?.split(' ').map(w => w[0]).slice(0, 2).join('').toUpperCase() || '?';
                          const colors = ['#3b82f6', '#6366f1', '#8b5cf6', '#10b981', '#f59e0b', '#ef4444'];
                          const color = colors[idx % colors.length];
 
@@ -389,8 +431,13 @@ const Customers = () => {
                                          {initials}
                                      </div>
                                      <div style={{ flex: 1, minWidth: 0 }}>
-                                         <h3 className="customer-name">{customer.name}</h3>
-                                         {customer.company && (
+                                         <h3 className="customer-name">{primaryLabel}</h3>
+                                         {isCompanyCard && customer.name && (
+                                             <p className="customer-company">
+                                                 <Building2 size={12} /> {t('contactPerson')}: {customer.name}
+                                             </p>
+                                         )}
+                                         {!isCompanyCard && customer.company && (
                                              <p className="customer-company">
                                                  <Building2 size={12} /> {customer.company}
                                              </p>

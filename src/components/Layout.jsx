@@ -81,7 +81,7 @@ const Layout = () => {
             <main className="main-content">
                 <header className="mobile-header no-print" style={{ zIndex: 1000, justifyContent: 'flex-start', gap: '16px' }}>
                     <div className="mobile-logo" style={{ cursor: 'pointer' }} onClick={() => navigate('/dashboard')}>
-                        <img src="/logo.png" alt={`${BRAND_CONFIG.name} Logo`} style={{ height: '42px', width: 'auto', filter: 'drop-shadow(0 2px 8px rgba(79, 70, 229, 0.25))' }} />
+                        <img src="/logo-panel.png" alt={`${BRAND_CONFIG.name} Logo`} style={{ height: '36px', width: 'auto', filter: 'drop-shadow(0 2px 8px rgba(79, 70, 229, 0.25))' }} />
                     </div>
 
                     <div style={{ flex: 1 }}></div>

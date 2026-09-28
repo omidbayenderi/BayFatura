@@ -554,13 +554,16 @@ const NewInvoice = () => {
 
     // Local state - industryData stores dynamic fields based on selected industry
     const [invoiceData, setInvoiceData] = useState({
+        recipientType: prefillData.recipientType || 'individual',
         recipientName: prefillData.recipientName || '',
-        recipientStreet: '',
-        recipientHouseNum: '',
-        recipientZip: '',
-        recipientCity: '',
-        recipientCountry: '',
-        recipientVatId: '',
+        recipientContactPerson: prefillData.recipientContactPerson || '',
+        recipientStreet: prefillData.recipientStreet || '',
+        recipientHouseNum: prefillData.recipientHouseNum || '',
+        recipientZip: prefillData.recipientZip || '',
+        recipientCity: prefillData.recipientCity || '',
+        recipientCountry: prefillData.recipientCountry || '',
+        recipientVatId: prefillData.recipientVatId || '',
+        recipientId: prefillData.recipientId || undefined,
         invoiceNumber: new Date().getFullYear() + '-' + String(Math.floor(Math.random() * 1000)).padStart(4, '0'),
         date: new Date().toISOString().split('T')[0],
         leistungsdatum: '',        // §14 UStG — Leistungs-/Lieferdatum
@@ -592,9 +595,12 @@ const NewInvoice = () => {
     };
 
     const handleSelectCustomer = (customer) => {
+        const isCompany = customer.type === 'company';
         setInvoiceData(prev => ({
             ...prev,
-            recipientName: customer.name || '',
+            recipientType: customer.type || 'individual',
+            recipientName: (isCompany ? customer.company : customer.name) || customer.name || '',
+            recipientContactPerson: isCompany ? (customer.name || '') : '',
             recipientStreet: customer.street || '',
             recipientHouseNum: customer.houseNum || '',
             recipientZip: customer.zip || '',
@@ -603,7 +609,7 @@ const NewInvoice = () => {
             recipientVatId: customer.vatId || '',
             recipientId: customer.id,
         }));
-        setCustomerSearch(customer.name);
+        setCustomerSearch(isCompany ? (customer.company || customer.name) : customer.name);
         setShowCustomerDropdown(false);
     };
 
@@ -694,6 +700,7 @@ const NewInvoice = () => {
 
         // Invoice Specifics
         ...invoiceData,
+        language: invoiceLanguage,
         // Flatten industryData for paper
         ...invoiceData.industryData
     };
@@ -789,9 +796,32 @@ const NewInvoice = () => {
                                 </span>
                             )}
                         </h3>
+
+                        {/* B2C / B2B Customer Type */}
+                        <div className="form-group">
+                            <div className="segmented-control" style={{ display: 'flex', gap: '4px', padding: '4px', background: 'rgba(255,255,255,0.04)', borderRadius: '10px' }}>
+                                {['individual', 'company'].map(opt => (
+                                    <button
+                                        key={opt}
+                                        type="button"
+                                        onClick={() => setInvoiceData(prev => ({ ...prev, recipientType: opt }))}
+                                        style={{
+                                            flex: 1, padding: '8px 12px', borderRadius: '7px', border: 'none', cursor: 'pointer',
+                                            fontSize: '0.85rem', fontWeight: '600',
+                                            background: invoiceData.recipientType === opt ? 'var(--primary)' : 'transparent',
+                                            color: invoiceData.recipientType === opt ? '#fff' : 'var(--text-secondary)',
+                                            transition: 'all 0.15s ease',
+                                        }}
+                                    >
+                                        {opt === 'individual' ? t('customerTypeIndividual') : t('customerTypeCompany')}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+
                         {/* Customer Autocomplete */}
                         <div className="form-group form-group-relative">
-                            <label>{t('customer')}</label>
+                            <label>{invoiceData.recipientType === 'company' ? t('company') : t('fullName')} *</label>
                             <div className="form-group-relative">
                                 <Search size={16} className="input-search-icon" />
                                 <input
@@ -859,6 +889,14 @@ const NewInvoice = () => {
                                 <input className="form-input" name="recipientVatId" value={invoiceData.recipientVatId} onChange={handleChange} placeholder="DE123456789" />
                             </div>
                         </div>
+                        {invoiceData.recipientType === 'company' && (
+                            <div className="form-row">
+                                <div className="form-group form-group-flex2">
+                                    <label>{t('contactPerson')} ({t('optional')})</label>
+                                    <input className="form-input" name="recipientContactPerson" value={invoiceData.recipientContactPerson} onChange={handleChange} />
+                                </div>
+                            </div>
+                        )}
                     </div>
 
                     <div className="card">

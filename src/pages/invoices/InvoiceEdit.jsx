@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useInvoice } from '../../context/InvoiceContext';
 import InvoicePaper from '../../components/InvoicePaper';
-import { Printer, ArrowLeft, Plus, Trash2, Car, HardHat, Utensils, HeartPulse, Monitor, ShoppingCart, Wrench, BarChart3, BookOpen, Briefcase } from 'lucide-react';
+import { Printer, ArrowLeft, Plus, Trash2, Car, HardHat, Utensils, HeartPulse, Monitor, ShoppingCart, Wrench, BarChart3, BookOpen, Briefcase, Lock } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import { getIndustryFields } from '../../config/industryFields';
 
@@ -13,8 +13,8 @@ const INDUSTRY_ICONS = {
 const InvoiceEdit = ({ type = 'invoice' }) => {
     const { id } = useParams();
     const navigate = useNavigate();
-    const { invoices, quotes, companyProfile, updateInvoice } = useInvoice();
-    const { t, appLanguage, invoiceLanguage } = useLanguage();
+    const { invoices, quotes, companyProfile, updateInvoice, updateQuote } = useInvoice();
+    const { t, invoiceLanguage, appLanguage } = useLanguage();
     const invoiceRef = useRef();
 
     const industryConfig = getIndustryFields(companyProfile.industry || 'general');
@@ -24,7 +24,9 @@ const InvoiceEdit = ({ type = 'invoice' }) => {
     const existingInvoice = list.find(inv => inv.id === Number(id) || inv.id === id);
 
     const [invoiceData, setInvoiceData] = useState({
+        recipientType: 'individual',
         recipientName: '',
+        recipientContactPerson: '',
         recipientStreet: '',
         recipientHouseNum: '',
         recipientZip: '',
@@ -37,13 +39,16 @@ const InvoiceEdit = ({ type = 'invoice' }) => {
         items: [{ description: '', quantity: 1, price: 0 }],
         footerNote: '',
         paymentTerms: '',
+        language: invoiceLanguage,
         industryData: {} // Dynamic fields based on industry
     });
 
     useEffect(() => {
         if (existingInvoice) {
             setInvoiceData({
+                recipientType: existingInvoice.recipientType || 'individual',
                 recipientName: existingInvoice.recipientName || '',
+                recipientContactPerson: existingInvoice.recipientContactPerson || '',
                 recipientStreet: existingInvoice.recipientStreet || '',
                 recipientHouseNum: existingInvoice.recipientHouseNum || '',
                 recipientZip: existingInvoice.recipientZip || '',
@@ -56,6 +61,7 @@ const InvoiceEdit = ({ type = 'invoice' }) => {
                 items: existingInvoice.items || [{ description: '', quantity: 1, price: 0 }],
                 footerNote: existingInvoice.footerNote !== undefined ? existingInvoice.footerNote : '',
                 paymentTerms: existingInvoice.paymentTerms || companyProfile.paymentTerms || '',
+                language: existingInvoice.language || invoiceLanguage,
                 industryData: existingInvoice.industryData || {}
             });
         }
@@ -68,6 +74,30 @@ const InvoiceEdit = ({ type = 'invoice' }) => {
                     <h2>{type === 'quote' ? t('quoteNotFound') : t('invoiceNotFound')}</h2>
                     <button className="primary-btn" onClick={() => navigate(type === 'quote' ? '/quotes' : '/archive')}>
                         {type === 'quote' ? t('backToQuotes') : t('backToArchive')}
+                    </button>
+                </div>
+            </div>
+        );
+    }
+
+    // GoBD: a finalized invoice is sealed — editing is blocked here and on the
+    // server (firestore.rules); only a cancellation (Storno) invoice may follow.
+    if (type === 'invoice' && existingInvoice.isFinalized) {
+        return (
+            <div className="page-container">
+                <div className="empty-state" style={{ maxWidth: '520px', margin: '80px auto', textAlign: 'center' }}>
+                    <div style={{ width: '64px', height: '64px', borderRadius: '16px', background: '#15803d15', color: '#15803d', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 20px' }}>
+                        <Lock size={28} />
+                    </div>
+                    <h2>{appLanguage === 'tr' ? 'Fatura Kesinleştirildi (GoBD)' : 'Rechnung versiegelt (GoBD)'}</h2>
+                    <p style={{ color: 'var(--text-secondary)', marginTop: '12px', lineHeight: 1.6 }}>
+                        {appLanguage === 'tr'
+                            ? `${existingInvoice.invoiceNumber} numaralı fatura GoBD gereği kesinleştirilmiştir ve artık düzenlenemez. Bir düzeltme gerekiyorsa, bu fatura için yalnızca bir Storno/İptal Faturası kesebilirsiniz.`
+                            : `Die Rechnung ${existingInvoice.invoiceNumber} wurde gemäß GoBD versiegelt und kann nicht mehr bearbeitet werden. Falls eine Korrektur nötig ist, kann nur eine Storno-Rechnung dazu ausgestellt werden.`}
+                    </p>
+                    <button className="primary-btn" style={{ marginTop: '20px' }} onClick={() => navigate(`/invoice/${existingInvoice.id}`)}>
+                        <ArrowLeft size={18} />
+                        {appLanguage === 'tr' ? 'Faturaya Dön' : 'Zurück zur Rechnung'}
                     </button>
                 </div>
             </div>
@@ -115,15 +145,14 @@ const InvoiceEdit = ({ type = 'invoice' }) => {
     };
     const totals = calculateTotals();
 
-    // FIX: updateQuote does not exist — both invoice and quote updates use updateInvoice logic.
-    // FIX: await the async update before navigating to avoid race condition.
     const handleSave = async () => {
         try {
-            await updateInvoice(existingInvoice.id, {
+            const save = type === 'quote' ? updateQuote : updateInvoice;
+            await save(existingInvoice.id, {
                 ...invoiceData,
                 ...totals,
                 senderSnapshot: companyProfile,
-                language: invoiceData.language || invoiceLanguage
+                language: invoiceLanguage
             });
             navigate(`/${type}/${existingInvoice.id}?autoprint=true`);
         } catch (err) {
@@ -154,6 +183,7 @@ const InvoiceEdit = ({ type = 'invoice' }) => {
         paymentTerms: invoiceData.paymentTerms,
         footerPayment: `Bank: ${companyProfile.bankName}\nIBAN: ${companyProfile.iban}\n${invoiceData.paymentTerms}`,
         ...invoiceData,
+        language: invoiceData.language || invoiceLanguage,
         ...invoiceData.industryData
     };
 
@@ -182,9 +212,35 @@ const InvoiceEdit = ({ type = 'invoice' }) => {
                     <div className="card">
                         <h3>{t('customerInfo')}</h3>
                         <div className="form-group">
-                            <label>{t('customer')}</label>
+                            <div style={{ display: 'flex', gap: '4px', padding: '4px', background: 'rgba(255,255,255,0.04)', borderRadius: '10px' }}>
+                                {['individual', 'company'].map(opt => (
+                                    <button
+                                        key={opt}
+                                        type="button"
+                                        onClick={() => setInvoiceData(prev => ({ ...prev, recipientType: opt }))}
+                                        style={{
+                                            flex: 1, padding: '8px 12px', borderRadius: '7px', border: 'none', cursor: 'pointer',
+                                            fontSize: '0.85rem', fontWeight: '600',
+                                            background: invoiceData.recipientType === opt ? 'var(--primary)' : 'transparent',
+                                            color: invoiceData.recipientType === opt ? '#fff' : 'var(--text-secondary)',
+                                            transition: 'all 0.15s ease',
+                                        }}
+                                    >
+                                        {opt === 'individual' ? t('customerTypeIndividual') : t('customerTypeCompany')}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                        <div className="form-group">
+                            <label>{invoiceData.recipientType === 'company' ? t('company') : t('fullName')}</label>
                             <input className="form-input" name="recipientName" value={invoiceData.recipientName} onChange={handleChange} />
                         </div>
+                        {invoiceData.recipientType === 'company' && (
+                            <div className="form-group">
+                                <label>{t('contactPerson')} ({t('optional')})</label>
+                                <input className="form-input" name="recipientContactPerson" value={invoiceData.recipientContactPerson} onChange={handleChange} />
+                            </div>
+                        )}
                         <div className="form-row">
                             <div className="form-group" style={{ flex: 2 }}>
                                 <label>{t('street')}</label>

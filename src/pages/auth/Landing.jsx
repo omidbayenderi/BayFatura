@@ -30,10 +30,7 @@ const Landing = () => {
             {/* --- Navbar --- */}
             <nav className="landing-nav">
                     <Link to="/" className="nav-brand" style={{ textDecoration: 'none' }}>
-                        <img src="/logo.png" alt={`${BRAND_CONFIG.name} Logo`} style={{ height: '72px', width: 'auto' }} />
-                        <span className="nav-brand-name">
-                            {BRAND_CONFIG.name.slice(0, 3)}<span className="text-gradient">{BRAND_CONFIG.name.slice(3)}</span>
-                        </span>
+                        <img src="/logo-dark.png" alt={`${BRAND_CONFIG.name} Logo`} style={{ height: '72px', width: 'auto' }} />
                     </Link>
                 <button className="mobile-menu-btn" onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}>
                     {isMobileMenuOpen ? <X size={28} color="#fff" /> : <Menu size={28} color="#fff" />}
@@ -243,23 +240,27 @@ const Landing = () => {
                             title={t('pillarBankTitle')}
                             desc={t('pillarBankDesc')}
                             badge={t('pillarBankBadge')}
+                            badgeColor="cyan"
                         />
                         <FeatureCard
                             icon={<ShieldCheck />}
                             title={t('pillarComplianceTitle')}
                             desc={t('pillarComplianceDesc')}
                             badge={t('pillarComplianceBadge')}
+                            badgeColor="amber"
                         />
                         <FeatureCard
                             icon={<Sparkles />}
                             title={t('pillarAiTitle')}
                             desc={t('pillarAiDesc')}
                             badge={t('pillarAiBadge')}
+                            badgeColor="emerald"
                         />
                         <FeatureCard
                             icon={<Lock />}
                             title={t('pillarDataTitle')}
                             desc={t('pillarDataDesc')}
+                            badgeColor="violet"
                             badge={t('pillarDataBadge')}
                         />
                     </div>
@@ -319,7 +320,7 @@ const Landing = () => {
             <footer className="landing-footer-modern">
                 <div className="footer-container">
                     <div className="footer-brand">
-                        <img src="/logo.png" alt="BayFatura Logo" style={{ height: '48px', width: 'auto' }} />
+                        <img src="/logo-dark.png" alt={`${BRAND_CONFIG.name} Logo`} style={{ height: '64px', width: 'auto' }} />
                     </div>
                     <div className="footer-links">
                         <a href="#features">Features</a>
@@ -333,7 +334,7 @@ const Landing = () => {
                         >Cookie Einstellungen</button>
                     </div>
                     <div className="footer-copyright">
-                        © 2026 BayFatura. All rights reserved.
+                        © 2026 {BRAND_CONFIG.name}. All rights reserved.
                     </div>
                 </div>
             </footer>
@@ -341,7 +342,7 @@ const Landing = () => {
     );
 };
 
-const FeatureCard = ({ icon, title, desc, badge }) => (
+const FeatureCard = ({ icon, title, desc, badge, badgeColor }) => (
     <motion.div
         initial={{ opacity: 0, y: 20 }}
         whileInView={{ opacity: 1, y: 0 }}
@@ -352,7 +353,7 @@ const FeatureCard = ({ icon, title, desc, badge }) => (
         <div className="card-icon">{icon}</div>
         <h3 className="card-title">{title}</h3>
         <p className="card-description">{desc}</p>
-        {badge && <span className="card-mini-badge">{badge}</span>}
+        {badge && <span className={`card-mini-badge card-mini-badge--${badgeColor}`}>{badge}</span>}
     </motion.div>
 );
 
@@ -390,34 +391,49 @@ const ShowcaseItem = ({ title, description, type, reverse }) => {
     );
 };
 
-const DashboardMockup = () => (
-    <div className="ui-mockup dashboard">
-        <div className="mockup-header">
-            <div className="dot"></div><div className="dot"></div><div className="dot"></div>
-        </div>
-        <div className="mockup-body">
-            <div className="grid-cards">
-                <div className="m-card blue"></div>
-                <div className="m-card green"></div>
-                <div className="m-card red"></div>
-                <div className="m-card orange"></div>
+const DashboardMockup = () => {
+    const { t } = useLanguage();
+    return (
+        <div className="ui-mockup dashboard">
+            <div className="dash-header">
+                <div className="dots"><span /><span /><span /></div>
+                <span className="dash-header-title">{t('showcaseDashboard')}</span>
             </div>
-            <div className="main-chart">
-                <div className="bar-group">
-                    <div className="bar" style={{height: '40%'}}></div>
-                    <div className="bar" style={{height: '70%'}}></div>
+            <div className="mockup-body">
+                <div className="dash-stats-row">
+                    <div className="dash-stat dash-stat--collected">
+                        <span className="dash-stat-label">{t('dashboardCollected')}</span>
+                        <span className="dash-stat-value">€18,450</span>
+                    </div>
+                    <div className="dash-stat dash-stat--pending">
+                        <span className="dash-stat-label">{t('pending')}</span>
+                        <span className="dash-stat-value">€3,200</span>
+                    </div>
+                </div>
+                <div className="main-chart">
+                    <div className="bar" style={{height: '35%'}}></div>
                     <div className="bar" style={{height: '55%'}}></div>
+                    <div className="bar" style={{height: '45%'}}></div>
+                    <div className="bar" style={{height: '75%'}}></div>
+                    <div className="bar" style={{height: '60%'}}></div>
                     <div className="bar" style={{height: '90%'}}></div>
                 </div>
-            </div>
-            <div className="side-list">
-                <div className="list-item"></div>
-                <div className="list-item"></div>
-                <div className="list-item"></div>
+                <div className="dash-invoice-list">
+                    <div className="dash-invoice-row">
+                        <span className="dash-invoice-num">#BI-1049</span>
+                        <span className="dash-invoice-amount">€1,240.00</span>
+                        <span className="dash-invoice-status dash-invoice-status--paid">{t('paid')}</span>
+                    </div>
+                    <div className="dash-invoice-row">
+                        <span className="dash-invoice-num">#BI-1048</span>
+                        <span className="dash-invoice-amount">€860.00</span>
+                        <span className="dash-invoice-status dash-invoice-status--pending">{t('pending')}</span>
+                    </div>
+                </div>
             </div>
         </div>
-    </div>
-);
+    );
+};
 
 const MatcherMockup = () => (
     <div className="ui-mockup matcher">

@@ -273,6 +273,9 @@ const InvoicePaper = forwardRef(({ data, totals }, ref) => {
                             </div>
                             <h4 className="metadata-label">{T('recipientLabel')}</h4>
                             <p className="bold">{data.recipientName}</p>
+                            {data.recipientType === 'company' && data.recipientContactPerson && (
+                                <p className="small-text">{T('attnLabel')} {data.recipientContactPerson}</p>
+                            )}
                             <p>{data.recipientStreet} {data.recipientHouseNum}</p>
                             <p>{data.recipientZip} {data.recipientCity}</p>
                             {data.recipientCountry && <p>{data.recipientCountry}</p>}
