@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { auth, db, getDb, getDbIdForCountry, isFirebaseConfigured, googleProvider, microsoftProvider } from '../lib/firebase';
+import { auth, db, getDb, getEuDb, getDbIdForCountry, isFirebaseConfigured, googleProvider, microsoftProvider } from '../lib/firebase';
+import { isSuperAdmin, isAdminUser, getEffectivePlan, isPaidPlan } from '../lib/plan';
 import {
     onAuthStateChanged,
     signInWithEmailAndPassword,
@@ -19,7 +20,7 @@ import {
     reauthenticateWithCredential,
     deleteUser
 } from 'firebase/auth';
-import { doc, getDoc, setDoc, updateDoc, deleteDoc } from 'firebase/firestore';
+import { doc, getDoc, setDoc, deleteDoc } from 'firebase/firestore';
 import { isNativePlatform } from '../lib/platform';
 import { nativeSignInWithGoogle, isNativeAuthAvailable, NativeAuthError } from '../lib/nativeAuth';
 import { setUserId as setCrashlyticsUserId } from '../lib/nativeCrashlytics';
@@ -28,6 +29,16 @@ import { getSocialAuthErrorMessage, isExpectedSocialAuthSetupError } from '../li
 import { shouldUseRedirectForWebAuth } from '../lib/webAuthFlow';
 
 const AuthContext = createContext();
+
+const getCachedUserDb = (uid) => {
+    if (typeof window === 'undefined' || !uid) return null;
+    return localStorage.getItem(`bayfatura_user_db_${uid}`);
+};
+
+const cacheUserDb = (uid, dbId) => {
+    if (typeof window === 'undefined' || !uid || !dbId) return;
+    localStorage.setItem(`bayfatura_user_db_${uid}`, dbId);
+};
 
 const shouldFallbackToRedirect = (err) => {
     const code = err?.code || '';
@@ -80,22 +91,52 @@ export const AuthProvider = ({ children }) => {
             // First read from global DB to discover which DB this user belongs to
             const globalUserRef = doc(db, 'users', user.uid);
             const globalUserDoc = await getDoc(globalUserRef);
-            const assignedDbId = globalUserDoc.exists()
+            let assignedDbId = globalUserDoc.exists()
                 ? globalUserDoc.data()?._db || null
-                : null;
+                : getCachedUserDb(user.uid);
+
+            // If still unresolved (e.g. browser storage was cleared and global doc missing),
+            // inspect the EU database directly before defaulting to prevent creating duplicate empty profiles
+            if (!assignedDbId) {
+                try {
+                    const euDb = getEuDb();
+                    const euDoc = await getDoc(doc(euDb, 'users', user.uid));
+                    if (euDoc.exists()) {
+                        assignedDbId = 'bayfatura-eu';
+                    }
+                } catch (euLookupErr) {
+                    console.warn("[Auth] EU db pre-lookup skipped:", euLookupErr?.message);
+                }
+            }
+
+            if (assignedDbId) {
+                cacheUserDb(user.uid, assignedDbId);
+            }
             const userDb = getDb(assignedDbId);
             const userRef = assignedDbId ? doc(userDb, 'users', user.uid) : globalUserRef;
             const userDoc = assignedDbId ? await getDoc(userRef) : globalUserDoc;
 
+            const isSuper = isSuperAdmin(user.email);
+
             if (userDoc.exists()) {
                 const data = userDoc.data();
+                const isAdmin = isSuper || isAdminUser({ email: user.email, role: data.role });
                 let updates = {};
                 if (!data.email && user.email) {
                     updates = { ...updates, email: user.email };
                 }
 
-                // Süreli verilen Elite plan dolmuşsa otomatik düşür
+                // Gmail/Google hesabında profil resmi varsa ve kullanıcı hiç
+                // avatar yüklememişse, auth fotoğrafını varsayılan avatar
+                // olarak geriye doldur (yalnızca bir kez, doc'a yazılır).
+                const storedAvatar = data.avatar || data.photoURL || '';
+                if (!storedAvatar && user.photoURL) {
+                    updates = { ...updates, avatar: user.photoURL };
+                }
+
+                // Süreli verilen Elite plan dolmuşsa otomatik düşür (SADECE normal kullanıcılar için; Admin/Super-Admin asla düşürülmez!)
                 if (
+                    !isAdmin &&
                     data.subscriptionType === 'granted' &&
                     data.planExpiresAt &&
                     new Date(data.planExpiresAt) < new Date()
@@ -109,34 +150,70 @@ export const AuthProvider = ({ children }) => {
                     };
                 }
 
-                const appUser = { uid: user.uid, email: user.email, ...data, ...updates };
+                // Admin veya Super-admin kullanıcılar için plan güvencesi (Elite ve Lifetime):
+                if (isAdmin) {
+                    if (data.plan !== 'elite') {
+                        updates.plan = 'elite';
+                    }
+                    if (isSuper && data.role !== 'admin') {
+                        updates.role = 'admin';
+                    }
+                    if (!data.subscriptionType || data.subscriptionType === 'granted') {
+                        updates.subscriptionType = 'lifetime';
+                    }
+                }
+
+                const effectivePlan = isAdmin ? 'elite' : (updates.plan || data.plan || 'standard');
+                const appUser = {
+                    uid: user.uid,
+                    email: user.email,
+                    ...data,
+                    ...updates,
+                    plan: effectivePlan,
+                    role: isSuper ? 'admin' : (data.role || 'admin'),
+                    photoURL: user.photoURL || data.photoURL || ''
+                };
+
                 if (Object.keys(updates).length > 0) {
-                    await updateDoc(userRef, updates);
+                    try {
+                        await setDoc(userRef, updates, { merge: true });
+                    } catch (updateErr) {
+                        console.warn("[Auth] Failed to persist admin plan updates to Firestore (safe to ignore if rules block non-super-admin):", updateErr?.message);
+                    }
                 }
                 setCurrentUser(appUser);
                 return appUser;
             }
 
+            const isInitialAdmin = isSuper;
             const initialData = {
                 name: user.isAnonymous ? 'Demo User' : (user.displayName || 'User'),
                 email: user.email || 'guest@bayfatura.com',
-                plan: 'standard',
+                avatar: user.photoURL || '',
+                plan: isInitialAdmin ? 'elite' : 'standard',
                 role: 'admin',
                 tenantId: user.uid,
-                createdAt: new Date().toISOString()
+                createdAt: new Date().toISOString(),
+                _db: assignedDbId || '(default)'
             };
             await setDoc(userRef, initialData);
+            cacheUserDb(user.uid, initialData._db);
             const appUser = { uid: user.uid, ...initialData };
             setCurrentUser(appUser);
             return appUser;
         } catch (err) {
             console.error("Auth sync error:", err);
+            const isFallbackAdmin = isSuperAdmin(user.email);
             const fallbackUser = {
                 uid: user.uid,
                 email: user.email || 'guest@bayfatura.com',
+                name: user.displayName || 'User',
+                photoURL: user.photoURL || '',
+                avatar: user.photoURL || '',
                 role: 'admin',
                 tenantId: user.uid,
-                plan: 'standard'
+                plan: isFallbackAdmin ? 'elite' : 'standard',
+                _db: getCachedUserDb(user.uid) || '(default)'
             };
             setCurrentUser(fallbackUser);
             return fallbackUser;
@@ -266,6 +343,7 @@ export const AuthProvider = ({ children }) => {
 
             // Write to assigned DB (eu or global)
             await setDoc(doc(userDb, 'users', user.uid), initialData);
+            cacheUserDb(user.uid, assignedDbId);
             // Also write a routing pointer in global DB if user is EU
             if (assignedDbId !== '(default)') {
                 await setDoc(doc(db, 'users', user.uid), { _db: assignedDbId, _routingOnly: true });
@@ -375,8 +453,10 @@ export const AuthProvider = ({ children }) => {
                 plan: 'standard',
                 role: 'admin',
                 tenantId: user.uid,
-                createdAt: new Date().toISOString()
+                createdAt: new Date().toISOString(),
+                _db: '(default)'
             });
+            cacheUserDb(user.uid, '(default)');
             return { success: true };
         } catch (err) {
             console.error("Demo login failed:", err.code, err.message);
@@ -387,7 +467,8 @@ export const AuthProvider = ({ children }) => {
     const updateUser = async (newData) => {
         if (!currentUser) return { success: false, error: 'No user' };
         try {
-            const userRef = doc(db, 'users', currentUser.uid);
+            const userDb = getDb(currentUser._db);
+            const userRef = doc(userDb, 'users', currentUser.uid);
             const allowedData = {
                 name: newData.name || '',
                 companyName: newData.companyName || currentUser.companyName || '',
@@ -402,7 +483,7 @@ export const AuthProvider = ({ children }) => {
                 paypalClientId: newData.paypalClientId || ''
             };
 
-            await updateDoc(userRef, allowedData);
+            await setDoc(userRef, allowedData, { merge: true });
             
             if (allowedData.name) {
                 await firebaseUpdateProfile(auth.currentUser, { displayName: allowedData.name });
@@ -438,7 +519,11 @@ export const AuthProvider = ({ children }) => {
         try {
             // Delete user doc first (while still authenticated — rules require auth.uid == userId)
             // onUserDeleted Cloud Function handles cascade deletion of all other collections
-            await deleteDoc(doc(db, 'users', user.uid));
+            const userDb = getDb(currentUser?._db);
+            await deleteDoc(doc(userDb, 'users', user.uid));
+            if (currentUser?._db && currentUser._db !== '(default)') {
+                await deleteDoc(doc(db, 'users', user.uid));
+            }
             
             await deleteUser(user);
             return { success: true };
@@ -453,7 +538,7 @@ export const AuthProvider = ({ children }) => {
             currentUser, loading, login, register, logout, signInWithGoogle, signInWithMicrosoft, signInAsDemo,
             resetPassword, updateUser, changePassword, deleteAccount,
             isAuthenticated: !!currentUser,
-            isPro: ['premium', 'elite'].includes(currentUser?.plan)
+            isPro: isPaidPlan(currentUser)
         }}>
             {children}
         </AuthContext.Provider>

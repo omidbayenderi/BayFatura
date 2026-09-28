@@ -5,16 +5,16 @@ vi.mock('../lib/logger', () => ({
   logger: { error: vi.fn() },
 }));
 
+import ErrorBoundary from '../components/ErrorBoundary';
+
 describe('ErrorBoundary', () => {
-  test('exports a class component', async () => {
-    const mod = await import('../components/ErrorBoundary');
-    expect(mod.default).toBeDefined();
-    expect(typeof mod.default).toBe('function');
+  test('exports a class component', () => {
+    expect(ErrorBoundary).toBeDefined();
+    expect(typeof ErrorBoundary).toBe('function');
   });
 
-  test('getDerivedStateFromError returns hasError state', async () => {
-    const mod = await import('../components/ErrorBoundary');
-    const state = mod.default.getDerivedStateFromError(new Error('test'));
+  test('getDerivedStateFromError returns hasError state', () => {
+    const state = ErrorBoundary.getDerivedStateFromError(new Error('test'));
     expect(state.hasError).toBe(true);
     expect(state.error).toBeDefined();
     expect(state.error.message).toBe('test');

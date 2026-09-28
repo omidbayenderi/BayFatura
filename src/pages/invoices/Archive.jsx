@@ -2,7 +2,9 @@ import React, { useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useInvoice } from '../../context/InvoiceContext';
 import { useLanguage } from '../../context/LanguageContext';
+import { useAuth } from '../../context/AuthContext';
 import { usePanel } from '../../context/PanelContext';
+import { isAdminUser } from '../../lib/plan';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
     Eye, Trash2, Edit, AlertTriangle, Bell, Search, Filter,
@@ -238,9 +240,12 @@ const Archive = () => {
         invoices, deleteInvoice, restoreInvoice, deleteInvoicePermanently, deletedInvoices,
         updateInvoiceStatus, STATUSES, companyProfile 
     } = useInvoice();
+    const { currentUser } = useAuth();
     const { t, appLanguage } = useLanguage();
     const { showToast } = usePanel();
     const navigate = useNavigate();
+
+    const isAdmin = isAdminUser(currentUser);
 
     const [deleteConfirm, setDeleteConfirm] = useState(null);
     const [deletePermanentConfirm, setDeletePermanentConfirm] = useState(null);
@@ -256,23 +261,16 @@ const Archive = () => {
     const activeInvoices = showTrash ? deletedInvoices : invoices;
 
     // GoBD: only invoices that were never sent/issued (still a draft) may be
-    // hard-deleted. Sent/paid/otherwise-issued invoices are legal documents
-    // subject to statutory retention — enforced here for UX and again
-    // server-side in firestore.rules (isHardDeletableInvoice).
-    const canHardDelete = (inv) => inv.status === 'draft' && !inv.isFinalized;
+    // hard-deleted for regular users. Admin / super-admin can manage/delete as needed.
+    const canHardDelete = (inv) => isAdmin || (inv.status === 'draft' && !inv.isFinalized);
     const hardDeleteBlockedTitle = appLanguage === 'tr'
         ? 'GoBD yasal saklama yükümlülüğü gereği resmi faturalar kalıcı olarak silinemez; yalnızca Storno yapılabilir'
         : 'Gemäß GoBD-Aufbewahrungspflicht können ausgestellte Rechnungen nicht endgültig gelöscht werden — nur eine Stornorechnung ist möglich';
 
     const handleRestore = async (inv) => {
         try {
-            const result = await restoreInvoice(inv.id);
-            showToast(
-                result?.ghost
-                    ? (appLanguage === 'tr' ? 'Fatura yerel önbellekten temizlendi' : 'Rechnung aus dem lokalen Cache entfernt')
-                    : (appLanguage === 'tr' ? 'Fatura geri yüklendi' : 'Rechnung wiederhergestellt'),
-                'success'
-            );
+            await restoreInvoice(inv.id);
+            showToast(appLanguage === 'tr' ? 'Fatura geri yüklendi' : 'Rechnung wiederhergestellt', 'success');
         } catch (err) {
             showToast(appLanguage === 'tr' ? 'Fatura geri yüklenemedi: ' + err.message : 'Rechnung konnte nicht wiederhergestellt werden: ' + err.message, 'error');
         }
@@ -540,7 +538,7 @@ const Archive = () => {
                                                         <button className="icon-btn" title={t('viewInvoice')} onClick={() => navigate(`/invoice/${inv.id}`)}>
                                                             <Eye size={18} />
                                                         </button>
-                                                        <button className="icon-btn delete" title={inv.isFinalized ? (appLanguage === 'tr' ? 'GoBD gereği kesinleştirildi' : 'Gemäß GoBD versiegelt') : t('delete')} disabled={inv.isFinalized} style={inv.isFinalized ? { opacity: 0.4, cursor: 'not-allowed' } : undefined} onClick={() => setDeleteConfirm(inv)}>
+                                                        <button className="icon-btn delete" title={!isAdmin && inv.isFinalized ? (appLanguage === 'tr' ? 'GoBD gereği kesinleştirildi' : 'Gemäß GoBD versiegelt') : t('delete')} disabled={!isAdmin && inv.isFinalized} style={!isAdmin && inv.isFinalized ? { opacity: 0.4, cursor: 'not-allowed' } : undefined} onClick={() => setDeleteConfirm(inv)}>
                                                             <Trash2 size={18} />
                                                         </button>
                                                     </>
@@ -602,9 +600,9 @@ const Archive = () => {
                                         ) : (
                                             <>
                                                 {overdue && inv.status !== 'paid' && <button className="icon-btn icon-btn-reminder" onClick={() => setReminderInvoice(inv)}><Bell size={16} /></button>}
-                                                <button className="icon-btn" disabled={inv.isFinalized} style={inv.isFinalized ? { opacity: 0.4, cursor: 'not-allowed' } : undefined} onClick={() => navigate(`/invoice/${inv.id}/edit`)}><Edit size={18} /></button>
+                                                <button className="icon-btn" disabled={!isAdmin && inv.isFinalized} style={!isAdmin && inv.isFinalized ? { opacity: 0.4, cursor: 'not-allowed' } : undefined} onClick={() => navigate(`/invoice/${inv.id}/edit`)}><Edit size={18} /></button>
                                                 <button className="icon-btn" onClick={() => navigate(`/invoice/${inv.id}`)}><Eye size={18} /></button>
-                                                <button className="icon-btn delete" disabled={inv.isFinalized} style={inv.isFinalized ? { opacity: 0.4, cursor: 'not-allowed' } : undefined} onClick={() => setDeleteConfirm(inv)}><Trash2 size={18} /></button>
+                                                <button className="icon-btn delete" disabled={!isAdmin && inv.isFinalized} style={!isAdmin && inv.isFinalized ? { opacity: 0.4, cursor: 'not-allowed' } : undefined} onClick={() => setDeleteConfirm(inv)}><Trash2 size={18} /></button>
                                             </>
                                         )}
                                     </div>
@@ -622,13 +620,8 @@ const Archive = () => {
                     const target = deleteConfirm;
                     setDeleteConfirm(null);
                     try {
-                        const result = await deleteInvoice(target.id);
-                        showToast(
-                            result?.ghost
-                                ? (appLanguage === 'tr' ? 'Fatura yerel önbellekten temizlendi' : 'Rechnung aus dem lokalen Cache entfernt')
-                                : (appLanguage === 'tr' ? 'Fatura çöp kutusuna taşındı' : 'Rechnung in den Papierkorb verschoben'),
-                            'info'
-                        );
+                        await deleteInvoice(target.id);
+                        showToast(appLanguage === 'tr' ? 'Fatura çöp kutusuna taşındı' : 'Rechnung in den Papierkorb verschoben', 'info');
                     } catch (err) {
                         showToast(appLanguage === 'tr' ? 'Fatura silinemedi: ' + err.message : 'Rechnung konnte nicht gelöscht werden: ' + err.message, 'error');
                     }
@@ -647,13 +640,8 @@ const Archive = () => {
                     const target = deletePermanentConfirm;
                     setDeletePermanentConfirm(null);
                     try {
-                        const result = await deleteInvoicePermanently(target.id);
-                        showToast(
-                            result?.ghost
-                                ? (appLanguage === 'tr' ? 'Fatura yerel önbellekten temizlendi' : 'Rechnung aus dem lokalen Cache entfernt')
-                                : (appLanguage === 'tr' ? 'Fatura kalıcı olarak silindi' : 'Rechnung endgültig gelöscht'),
-                            'success'
-                        );
+                        await deleteInvoicePermanently(target.id);
+                        showToast(appLanguage === 'tr' ? 'Fatura kalıcı olarak silindi' : 'Rechnung endgültig gelöscht', 'success');
                     } catch (err) {
                         showToast(appLanguage === 'tr' ? 'Fatura kalıcı olarak silinemedi: ' + err.message : 'Rechnung konnte nicht endgültig gelöscht werden: ' + err.message, 'error');
                     }

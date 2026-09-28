@@ -127,6 +127,19 @@ const getStoredCookieConsent = () => {
 
 const hasAnalyticsConsent = () => getStoredCookieConsent()?.analytics === true;
 
+const PUBLIC_SEO_PAGE_PATTERNS = [
+    /^\/[a-z]{2}\/rechnung-erstellen\/[^/]+\/?$/,
+    /^\/[a-z]{2}\/criar-fatura\/[^/]+\/?$/,
+    /^\/[a-z]{2}\/crear-factura\/[^/]+\/?$/,
+    /^\/[a-z]{2}\/creer-facture\/[^/]+\/?$/,
+    /^\/[a-z]{2}\/invoice-template\/[^/]+\/?$/,
+];
+
+const isPublicSeoPage = () => {
+    if (typeof window === 'undefined') return false;
+    return PUBLIC_SEO_PAGE_PATTERNS.some((pattern) => pattern.test(window.location.pathname));
+};
+
 // Analytics - only in production, when measurementId exists, and after consent.
 export let analytics = null;
 export const enableAnalytics = async () => {
@@ -165,7 +178,7 @@ if (typeof window !== 'undefined' && hasAnalyticsConsent()) {
 // App Check — security layer. Requires VITE_FIREBASE_APP_CHECK_KEY in .env.
 // To configure staging: Firebase Console → App Check → Register app → reCAPTCHA v3 site key
 // → add key to .env.preview as VITE_FIREBASE_APP_CHECK_KEY
-if (import.meta.env.VITE_FIREBASE_APP_CHECK_KEY) {
+if (import.meta.env.VITE_FIREBASE_APP_CHECK_KEY && !isPublicSeoPage()) {
     import('firebase/app-check').then(({ initializeAppCheck, ReCaptchaV3Provider }) => {
         initializeAppCheck(app, {
             provider: new ReCaptchaV3Provider(import.meta.env.VITE_FIREBASE_APP_CHECK_KEY),
@@ -174,9 +187,9 @@ if (import.meta.env.VITE_FIREBASE_APP_CHECK_KEY) {
     }).catch((err) => {
         logger.warn('Firebase', 'App Check yüklenemedi', err);
     });
-} else if (import.meta.env.PROD) {
+} else if (import.meta.env.PROD && !isPublicSeoPage()) {
     console.error('[BayFatura] VITE_FIREBASE_APP_CHECK_KEY is not set — App Check disabled in production!');
-} else {
+} else if (!isPublicSeoPage()) {
     console.warn('[BayFatura] App Check disabled — set VITE_FIREBASE_APP_CHECK_KEY in .env.preview to enable for staging.');
 }
 

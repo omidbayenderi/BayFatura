@@ -35,9 +35,12 @@ GoogleService-Info.plist
 !.vscode/extensions.json
 .idea
 .DS_Store
+._*
 *.suo
 *.ntvs*
 *.njsproj
 *.sln
 *.sw?
 .gstack/
+functions/.env
+functions/.env.local

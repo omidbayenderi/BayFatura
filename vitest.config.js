@@ -6,5 +6,6 @@ export default defineConfig({
   test: {
     globals: true,
     include: ['src/__tests__/**/*.test.{js,jsx}'],
+    exclude: ['**/node_modules/**', '**/dist/**', '**/._*'],
   },
 });

@@ -1,13 +1,34 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { getDb, getEuDb, db as defaultDb, storage, functions } from '../lib/firebase';
 import {
-    collection, addDoc, deleteDoc, doc, getDocFromServer, onSnapshot, query, where,
-    or, orderBy, updateDoc, setDoc, getDocs, writeBatch
+    collection, addDoc, deleteDoc, doc, onSnapshot, query, where,
+    orderBy, updateDoc, setDoc, getDocs, writeBatch
 } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage';
 import { httpsCallable } from 'firebase/functions';
 import { useAuth } from './AuthContext';
 import { logger } from '../lib/logger';
+
+// Global cache reset helper for browser console / diagnostics
+if (typeof window !== 'undefined') {
+    window.bayfaturaResetCache = async () => {
+        console.info('[BayFatura] Resetting local client cache & IndexedDB...');
+        try {
+            if (window.indexedDB && window.indexedDB.databases) {
+                const dbs = await window.indexedDB.databases();
+                for (const d of dbs) {
+                    if (d.name && (d.name.includes('firestore') || d.name.includes('firebase') || d.name.includes('bayfatura'))) {
+                        window.indexedDB.deleteDatabase(d.name);
+                        console.info('[BayFatura] Cleared IndexedDB:', d.name);
+                    }
+                }
+            }
+        } catch (e) {
+            console.warn('[BayFatura] Cache reset warning:', e?.message);
+        }
+        window.location.reload();
+    };
+}
 
 const checkInvoiceLimitFn = httpsCallable(functions, 'checkInvoiceLimit');
 
@@ -61,29 +82,6 @@ const PROFILE_EDITABLE_KEYS = [
     'ptQrEnabled', 'ptDocType',
     'stripePublicKey', 'paypalClientId',
 ];
-
-// Ghost tombstones: ids of documents confirmed absent from BOTH Firestore
-// databases yet still re-delivered from this browser's persistent IndexedDB
-// cache on every load. Firestore's JS SDK can't evict a single cached doc, so
-// we remember them per user and filter them out of every snapshot — otherwise
-// a purged ghost reappears on the next F5.
-const ghostKey = (uid) => `bayfatura_ghost_ids_${uid}`;
-const readGhostIds = (uid) => {
-    try {
-        return new Set(JSON.parse(localStorage.getItem(ghostKey(uid)) || '[]'));
-    } catch {
-        return new Set();
-    }
-};
-const rememberGhostId = (uid, id) => {
-    try {
-        const ids = readGhostIds(uid);
-        ids.add(id);
-        localStorage.setItem(ghostKey(uid), JSON.stringify([...ids]));
-    } catch {
-        // storage unavailable — the in-memory prune still applies this session
-    }
-};
 
 const isNotFoundError = (err) =>
     err?.code === 'not-found' || /No document to update/i.test(err?.message || '');
@@ -159,13 +157,8 @@ export const InvoiceProvider = ({ children }) => {
         const qExp = query(collection(db, 'expenses'), qParams);
         const qRec = query(collection(db, 'recurring_templates'), qParams);
 
-        const liveDocs = (s) => {
-            const ghosts = readGhostIds(currentUser.uid);
-            return s.docs.filter(d => !ghosts.has(d.id)).map(d => ({ id: d.id, ...d.data() }));
-        };
-
         const unsubInv = safeListen(qInv, (s) => {
-            const all = liveDocs(s);
+            const all = s.docs.map(d => ({ id: d.id, ...d.data() }));
             const active = all.filter(d => !d.isDeleted);
             const deleted = all.filter(d => d.isDeleted);
             active.sort((a, b) => new Date(b.createdAt || b.date) - new Date(a.createdAt || a.date));
@@ -174,13 +167,13 @@ export const InvoiceProvider = ({ children }) => {
         }, "Invoices");
 
         const unsubQuo = safeListen(qQuo, (s) => {
-            const all = liveDocs(s);
+            const all = s.docs.map(d => ({ id: d.id, ...d.data() }));
             setQuotes(all.filter(d => !d.isDeleted));
             setDeletedQuotes(all.filter(d => d.isDeleted));
         }, "Quotes");
 
         const unsubExp = safeListen(qExp, (s) => {
-            const all = liveDocs(s);
+            const all = s.docs.map(d => ({ id: d.id, ...d.data() }));
             setExpenses(all.filter(d => !d.isDeleted));
             setDeletedExpenses(all.filter(d => d.isDeleted));
         }, "Expenses");
@@ -190,80 +183,9 @@ export const InvoiceProvider = ({ children }) => {
         return () => {
             unsubProfile(); unsubCustom(); unsubInv(); unsubQuo(); unsubExp(); unsubRec();
         };
-    }, [currentUser]);
+    }, [currentUser, db]);
 
-    // Both regions, explicitly. `db` (from currentUser._db) is the primary; the
-    // other region is the fallback. currentUser._db can be stale/unresolved or
-    // the list can be fed from a persistent cache, so a document may live in
-    // the region we did NOT pick — never assume.
-    const dbDefault = defaultDb;
-    const dbEU = getEuDb();
-    const primaryDb = db === dbEU ? dbEU : dbDefault;
-    const secondaryDb = primaryDb === dbEU ? dbDefault : dbEU;
-
-    // Two-phase write: updateDoc on the primary; on not-found retry on the
-    // secondary. Returns true if a write landed, false if the document is in
-    // neither region. Any other error (permission-denied, unavailable, ...)
-    // is real and propagates.
-    const updateWithFallback = async (collectionName, id, data) => {
-        for (const target of [primaryDb, secondaryDb]) {
-            try {
-                await updateDoc(doc(target, collectionName, id), data);
-                return true;
-            } catch (err) {
-                if (!isNotFoundError(err)) throw err;
-            }
-        }
-        return false;
-    };
-
-    // Edit/finalize/status: never silently drop a user's save — if the
-    // document is in neither region, that's a real error.
-    const mutateAcrossDbs = async (collectionName, id, data) => {
-        const landed = await updateWithFallback(collectionName, id, data);
-        if (!landed) {
-            throw new Error(`${collectionName}/${id} not found in bayfatura-eu or (default) — it may already be gone.`);
-        }
-    };
-
-    // A document absent from both regions is a ghost: a stale row re-delivered
-    // from the browser's IndexedDB cache. Nothing exists server-side to write,
-    // so drop it from state and tombstone its id so F5 doesn't resurrect it.
-    const purgeGhost = (id, pruneState) => {
-        rememberGhostId(currentUser.uid, id);
-        pruneState();
-        return { ghost: true };
-    };
-
-    // Soft-delete / restore.
-    const softMutateOrPurge = async (collectionName, id, data, pruneState) => {
-        const landed = await updateWithFallback(collectionName, id, data);
-        return landed ? { ghost: false } : purgeGhost(id, pruneState);
-    };
-
-    // Permanent delete. deleteDoc succeeds even on a missing doc (no
-    // not-found to key off), so confirm existence against the server first —
-    // a cache read would just echo the ghost back.
-    const hardDeleteOrPurge = async (collectionName, id, pruneState) => {
-        for (const target of [primaryDb, secondaryDb]) {
-            let exists = false;
-            try {
-                exists = (await getDocFromServer(doc(target, collectionName, id))).exists();
-            } catch (err) {
-                // Rules can't evaluate a missing doc, so a read of one may come
-                // back permission-denied — for an owner-only doc, that means
-                // "not here".
-                if (err?.code !== 'permission-denied' && !isNotFoundError(err)) throw err;
-            }
-            if (exists) {
-                await deleteDoc(doc(target, collectionName, id));
-                return { ghost: false };
-            }
-        }
-        return purgeGhost(id, pruneState);
-    };
-
-    // Data Actions
+    // Data Actions - Standard Single-Instance Firestore Operations
     const saveInvoice = async (d) => {
         await checkInvoiceLimitFn();
         const payload = cleanData({ ...d, userId: currentUser.uid, createdAt: new Date().toISOString() });
@@ -271,19 +193,119 @@ export const InvoiceProvider = ({ children }) => {
         return { id: ref.id, ...payload };
     };
 
-    const pruneInvoice = (id) => { setInvoices(prev => prev.filter(x => x.id !== id)); setDeletedInvoices(prev => prev.filter(x => x.id !== id)); };
-    const pruneDeletedInvoice = (id) => setDeletedInvoices(prev => prev.filter(x => x.id !== id));
+    const deleteInvoice = async (id) => {
+        const invoiceRef = doc(db, 'invoices', id);
+        const payload = { isDeleted: true, deletedAt: new Date().toISOString() };
+        let updated = false;
 
-    const deleteInvoice = async (id) => await softMutateOrPurge('invoices', id, { isDeleted: true, deletedAt: new Date().toISOString() }, () => pruneInvoice(id));
-    const restoreInvoice = async (id) => await softMutateOrPurge('invoices', id, { isDeleted: false, deletedAt: null }, () => pruneDeletedInvoice(id));
-    const deleteInvoicePermanently = async (id) => await hardDeleteOrPurge('invoices', id, () => pruneDeletedInvoice(id));
-    // GoBD: once finalized, an invoice's booking-relevant data must not change.
-    // Editing/deleting are blocked in the UI (InvoiceEdit/InvoiceView); only a
-    // cancellation (Storno) invoice may be issued against it afterward.
-    const finalizeInvoice = async (id) => await mutateAcrossDbs('invoices', id, { isFinalized: true, finalizedAt: new Date().toISOString() });
+        try {
+            await updateDoc(invoiceRef, payload);
+            updated = true;
+        } catch (err) {
+            console.warn(`[InvoiceContext] updateDoc failed on deleteInvoice(${id}):`, err?.message);
+            if (isNotFoundError(err)) {
+                try {
+                    const alternateDb = currentUser?._db === 'bayfatura-eu' ? defaultDb : getEuDb();
+                    if (alternateDb && alternateDb !== db) {
+                        await updateDoc(doc(alternateDb, 'invoices', id), payload);
+                        updated = true;
+                    }
+                } catch (altErr) {
+                    logger.warn('[InvoiceContext] Alternate db fallback error:', altErr);
+                }
 
-    const updateInvoice = async (id, d) => await mutateAcrossDbs('invoices', id, cleanData(d));
-    const updateInvoiceStatus = async (id, s) => await mutateAcrossDbs('invoices', id, { status: s });
+                if (!updated) {
+                    setInvoices(prev => prev.filter(x => x.id !== id));
+                    setDeletedInvoices(prev => prev.filter(x => x.id !== id));
+                    return { success: true, removed: true };
+                }
+            } else {
+                try {
+                    await setDoc(invoiceRef, { ...payload, userId: currentUser.uid }, { merge: true });
+                } catch (setErr) {
+                    if (isNotFoundError(setErr)) {
+                        setInvoices(prev => prev.filter(x => x.id !== id));
+                        setDeletedInvoices(prev => prev.filter(x => x.id !== id));
+                        return { success: true, removed: true };
+                    }
+                    throw setErr;
+                }
+            }
+        }
+
+        // Also attempt to soft-delete on alternate DB if exists
+        try {
+            const alternateDb = currentUser?._db === 'bayfatura-eu' ? defaultDb : getEuDb();
+            if (alternateDb && alternateDb !== db) {
+                await updateDoc(doc(alternateDb, 'invoices', id), payload).catch(() => {});
+            }
+        } catch (ignored) {
+            logger.warn('[InvoiceContext] Alternate db soft-delete skipped:', ignored);
+        }
+
+        setInvoices(prev => prev.filter(x => x.id !== id));
+        return { success: true };
+    };
+
+    const restoreInvoice = async (id) => {
+        const invoiceRef = doc(db, 'invoices', id);
+        const payload = { isDeleted: false, deletedAt: null };
+        try {
+            await updateDoc(invoiceRef, payload);
+        } catch (err) {
+            console.warn(`[InvoiceContext] updateDoc failed on restoreInvoice(${id}):`, err?.message);
+            if (isNotFoundError(err)) {
+                setDeletedInvoices(prev => prev.filter(x => x.id !== id));
+                return { success: true, removed: true };
+            }
+            try {
+                await setDoc(invoiceRef, { ...payload, userId: currentUser.uid }, { merge: true });
+            } catch (setErr) {
+                if (isNotFoundError(setErr)) {
+                    setDeletedInvoices(prev => prev.filter(x => x.id !== id));
+                    return { success: true, removed: true };
+                }
+                throw setErr;
+            }
+        }
+        setDeletedInvoices(prev => prev.filter(x => x.id !== id));
+        return { success: true };
+    };
+
+    const deleteInvoicePermanently = async (id) => {
+        const invoiceRef = doc(db, 'invoices', id);
+        try {
+            await deleteDoc(invoiceRef);
+        } catch (err) {
+            if (!isNotFoundError(err)) throw err;
+        }
+
+        // Cross-DB permanent deletion safety: also ensure removed from alternate db
+        try {
+            const alternateDb = currentUser?._db === 'bayfatura-eu' ? defaultDb : getEuDb();
+            if (alternateDb && alternateDb !== db) {
+                await deleteDoc(doc(alternateDb, 'invoices', id)).catch(() => {});
+            }
+        } catch (ignored) {
+            logger.warn('[InvoiceContext] Alternate db hard-delete skipped:', ignored);
+        }
+
+        setDeletedInvoices(prev => prev.filter(x => x.id !== id));
+        setInvoices(prev => prev.filter(x => x.id !== id));
+        return { success: true };
+    };
+
+    const finalizeInvoice = async (id) => {
+        await updateDoc(doc(db, 'invoices', id), { isFinalized: true, finalizedAt: new Date().toISOString() });
+    };
+
+    const updateInvoice = async (id, d) => {
+        await updateDoc(doc(db, 'invoices', id), cleanData(d));
+    };
+
+    const updateInvoiceStatus = async (id, s) => {
+        await updateDoc(doc(db, 'invoices', id), { status: s });
+    };
 
     const saveQuote = async (d) => {
         await checkInvoiceLimitFn();
@@ -292,25 +314,124 @@ export const InvoiceProvider = ({ children }) => {
         return { id: ref.id, ...payload };
     };
 
-    const pruneQuote = (id) => { setQuotes(prev => prev.filter(x => x.id !== id)); setDeletedQuotes(prev => prev.filter(x => x.id !== id)); };
-    const pruneDeletedQuote = (id) => setDeletedQuotes(prev => prev.filter(x => x.id !== id));
+    const deleteQuote = async (id) => {
+        const quoteRef = doc(db, 'quotes', id);
+        const payload = { isDeleted: true, deletedAt: new Date().toISOString() };
+        try {
+            await updateDoc(quoteRef, payload);
+        } catch (err) {
+            if (isNotFoundError(err)) {
+                setQuotes(prev => prev.filter(x => x.id !== id));
+                setDeletedQuotes(prev => prev.filter(x => x.id !== id));
+                return { success: true, removed: true };
+            }
+            await setDoc(quoteRef, { ...payload, userId: currentUser.uid }, { merge: true });
+        }
+        setQuotes(prev => prev.filter(x => x.id !== id));
+        return { success: true };
+    };
 
-    const deleteQuote = async (id) => await softMutateOrPurge('quotes', id, { isDeleted: true, deletedAt: new Date().toISOString() }, () => pruneQuote(id));
-    const restoreQuote = async (id) => await softMutateOrPurge('quotes', id, { isDeleted: false, deletedAt: null }, () => pruneDeletedQuote(id));
-    const deleteQuotePermanently = async (id) => await hardDeleteOrPurge('quotes', id, () => pruneDeletedQuote(id));
-    const updateQuote = async (id, d) => await mutateAcrossDbs('quotes', id, cleanData(d));
+    const restoreQuote = async (id) => {
+        const quoteRef = doc(db, 'quotes', id);
+        const payload = { isDeleted: false, deletedAt: null };
+        try {
+            await updateDoc(quoteRef, payload);
+        } catch (err) {
+            if (isNotFoundError(err)) {
+                setDeletedQuotes(prev => prev.filter(x => x.id !== id));
+                return { success: true, removed: true };
+            }
+            await setDoc(quoteRef, { ...payload, userId: currentUser.uid }, { merge: true });
+        }
+        setDeletedQuotes(prev => prev.filter(x => x.id !== id));
+        return { success: true };
+    };
+
+    const deleteQuotePermanently = async (id) => {
+        const quoteRef = doc(db, 'quotes', id);
+        try {
+            await deleteDoc(quoteRef);
+        } catch (err) {
+            if (!isNotFoundError(err)) throw err;
+        }
+
+        try {
+            const alternateDb = currentUser?._db === 'bayfatura-eu' ? defaultDb : getEuDb();
+            if (alternateDb && alternateDb !== db) {
+                await deleteDoc(doc(alternateDb, 'quotes', id)).catch(() => {});
+            }
+        } catch (ignored) {
+            logger.warn('[InvoiceContext] Alternate db quote hard-delete skipped:', ignored);
+        }
+
+        setDeletedQuotes(prev => prev.filter(x => x.id !== id));
+        setQuotes(prev => prev.filter(x => x.id !== id));
+        return { success: true };
+    };
+
+    const updateQuote = async (id, d) => {
+        await updateDoc(doc(db, 'quotes', id), cleanData(d));
+    };
 
     const saveExpense = async (d) => {
         const payload = cleanData({ ...d, userId: currentUser.uid, createdAt: new Date().toISOString() });
         await addDoc(collection(db, 'expenses'), payload);
     };
 
-    const pruneExpense = (id) => { setExpenses(prev => prev.filter(x => x.id !== id)); setDeletedExpenses(prev => prev.filter(x => x.id !== id)); };
-    const pruneDeletedExpense = (id) => setDeletedExpenses(prev => prev.filter(x => x.id !== id));
+    const deleteExpense = async (id) => {
+        const expenseRef = doc(db, 'expenses', id);
+        const payload = { isDeleted: true, deletedAt: new Date().toISOString() };
+        try {
+            await updateDoc(expenseRef, payload);
+        } catch (err) {
+            if (isNotFoundError(err)) {
+                setExpenses(prev => prev.filter(x => x.id !== id));
+                setDeletedExpenses(prev => prev.filter(x => x.id !== id));
+                return { success: true, removed: true };
+            }
+            await setDoc(expenseRef, { ...payload, userId: currentUser.uid }, { merge: true });
+        }
+        setExpenses(prev => prev.filter(x => x.id !== id));
+        return { success: true };
+    };
 
-    const deleteExpense = async (id) => await softMutateOrPurge('expenses', id, { isDeleted: true, deletedAt: new Date().toISOString() }, () => pruneExpense(id));
-    const restoreExpense = async (id) => await softMutateOrPurge('expenses', id, { isDeleted: false, deletedAt: null }, () => pruneDeletedExpense(id));
-    const deleteExpensePermanently = async (id) => await hardDeleteOrPurge('expenses', id, () => pruneDeletedExpense(id));
+    const restoreExpense = async (id) => {
+        const expenseRef = doc(db, 'expenses', id);
+        const payload = { isDeleted: false, deletedAt: null };
+        try {
+            await updateDoc(expenseRef, payload);
+        } catch (err) {
+            if (isNotFoundError(err)) {
+                setDeletedExpenses(prev => prev.filter(x => x.id !== id));
+                return { success: true, removed: true };
+            }
+            await setDoc(expenseRef, { ...payload, userId: currentUser.uid }, { merge: true });
+        }
+        setDeletedExpenses(prev => prev.filter(x => x.id !== id));
+        return { success: true };
+    };
+
+    const deleteExpensePermanently = async (id) => {
+        const expenseRef = doc(db, 'expenses', id);
+        try {
+            await deleteDoc(expenseRef);
+        } catch (err) {
+            if (!isNotFoundError(err)) throw err;
+        }
+
+        try {
+            const alternateDb = currentUser?._db === 'bayfatura-eu' ? defaultDb : getEuDb();
+            if (alternateDb && alternateDb !== db) {
+                await deleteDoc(doc(alternateDb, 'expenses', id)).catch(() => {});
+            }
+        } catch (ignored) {
+            logger.warn('[InvoiceContext] Alternate db expense hard-delete skipped:', ignored);
+        }
+
+        setDeletedExpenses(prev => prev.filter(x => x.id !== id));
+        setExpenses(prev => prev.filter(x => x.id !== id));
+        return { success: true };
+    };
 
     const saveRecurringTemplate = async (d) => {
         const payload = cleanData({ ...d, userId: currentUser.uid, createdAt: new Date().toISOString(), active: true });

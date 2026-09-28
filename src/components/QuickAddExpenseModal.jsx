@@ -1,9 +1,22 @@
 import React, { useState } from 'react';
-import { X, Check, Save, Upload, Camera, FileText, Banknote, Tag, Image as ImageIcon, Sparkles, Lock } from 'lucide-react';
+import { X, Check, Save, Upload, Camera, FileText, Banknote, Tag, Image as ImageIcon, Sparkles, Lock, Package } from 'lucide-react';
 import { useInvoice } from '../context/InvoiceContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useAuth } from '../context/AuthContext';
 import PremiumModal from './PremiumModal';
+
+const EXPENSE_UNITS = [
+    { code: 'pcs', labelKey: 'unitPcs' },
+    { code: 'kg', labelKey: 'unitKg' },
+    { code: 'l', labelKey: 'unitLitre' },
+    { code: 'm', labelKey: 'unitMeter' },
+    { code: 'm2', labelKey: 'unitSqm' },
+    { code: 'h', labelKey: 'unitHour' },
+    { code: 'd', labelKey: 'unitDay' },
+    { code: 'pack', labelKey: 'unitPack' },
+    { code: 'box', labelKey: 'unitBox' },
+    { code: 'km', labelKey: 'unitKm' }
+];
 
 const QuickAddExpenseModal = ({ isOpen, onClose }) => {
     const { saveExpense, expenseCategories, CURRENCIES, addExpenseCategory } = useInvoice();
@@ -13,6 +26,8 @@ const QuickAddExpenseModal = ({ isOpen, onClose }) => {
     const [formData, setFormData] = useState({
         title: '',
         amount: '',
+        quantity: '',
+        unit: 'pcs',
         category: 'materials',
         currency: 'EUR',
         date: new Date().toISOString().split('T')[0],
@@ -30,13 +45,17 @@ const QuickAddExpenseModal = ({ isOpen, onClose }) => {
         e.preventDefault();
         saveExpense({
             ...formData,
-            amount: parseFloat(formData.amount)
+            amount: parseFloat(formData.amount),
+            quantity: formData.quantity === '' || formData.quantity == null ? null : Number(formData.quantity),
+            unit: formData.unit || 'pcs'
         });
         onClose();
         // Reset form
         setFormData({
             title: '',
             amount: '',
+            quantity: '',
+            unit: 'pcs',
             category: 'materials',
             currency: 'EUR',
             date: new Date().toISOString().split('T')[0],
@@ -162,6 +181,38 @@ const QuickAddExpenseModal = ({ isOpen, onClose }) => {
                                 style={{ padding: '12px', borderRadius: '8px', border: '1px solid var(--border)', width: '100%', fontSize: '1rem' }}
                             >
                                 {CURRENCIES.map(c => <option key={c.code} value={c.code}>{c.label}</option>)}
+                            </select>
+                        </div>
+                    </div>
+
+                    {/* Quantity & Unit Row */}
+                    <div className="form-row" style={{ display: 'flex', gap: '16px', marginBottom: '20px' }}>
+                        <div className="form-group" style={{ flex: 1 }}>
+                            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px', fontSize: '0.85rem', fontWeight: '600', color: 'var(--text-muted)' }}>
+                                <Package size={16} /> {t('quantity')}
+                            </label>
+                            <input
+                                type="number"
+                                min="0"
+                                step="any"
+                                className="form-input"
+                                value={formData.quantity}
+                                onChange={e => setFormData({ ...formData, quantity: e.target.value })}
+                                placeholder="1"
+                                style={{ padding: '12px', borderRadius: '8px', border: '1px solid var(--border)', width: '100%', fontSize: '1rem' }}
+                            />
+                        </div>
+                        <div className="form-group" style={{ flex: 1 }}>
+                            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px', fontSize: '0.85rem', fontWeight: '600', color: 'var(--text-muted)' }}>
+                                {t('unit')}
+                            </label>
+                            <select
+                                className="form-input"
+                                value={formData.unit}
+                                onChange={e => setFormData({ ...formData, unit: e.target.value })}
+                                style={{ padding: '12px', borderRadius: '8px', border: '1px solid var(--border)', width: '100%', fontSize: '1rem' }}
+                            >
+                                {EXPENSE_UNITS.map(u => <option key={u.code} value={u.code}>{t(u.labelKey)}</option>)}
                             </select>
                         </div>
                     </div>

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
     Cpu, Users, Zap, Shield, Activity, Database, Globe,
@@ -7,8 +7,15 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { collection, query, getDocs, doc, updateDoc, onSnapshot, addDoc, serverTimestamp, deleteDoc, writeBatch, orderBy, limit, where } from 'firebase/firestore';
-import { db, functions } from '../lib/firebase';
+import { db, getDb, functions } from '../lib/firebase';
 import { httpsCallable } from 'firebase/functions';
+
+// DCC must see BOTH Firestore databases:
+//  - (default)      → global / non-EU users
+//  - bayfatura-eu   → EU (GDPR) users routed to eur3 Frankfurt
+const DCC_EU_DB_ID = 'bayfatura-eu';
+
+const resolveDccDb = (row) => (row && row._srcDb === DCC_EU_DB_ID ? getDb(DCC_EU_DB_ID) : db);
 
 // ── SEO Agent Dashboard ────────────────────────────────────────────────────────
 const SEO_COUNTRIES = ['DE', 'AT', 'PT', 'ES', 'FR', 'EN'];
@@ -25,47 +32,83 @@ const SeoDashboard = () => {
 
     const triggerSeo = httpsCallable(functions, 'triggerSeoAgent');
 
-    useEffect(() => {
-        const loadData = async () => {
-            setLoading(true);
-            try {
-                // Son içerik kuyruğu
-                const qSnap = await getDocs(query(
-                    collection(db, 'seo_content_queue'),
-                    orderBy('createdAt', 'desc'),
-                    limit(10)
-                ));
-                setContentQueue(qSnap.docs.map(d => ({ id: d.id, ...d.data() })));
+    const loadData = useCallback(async () => {
+        setLoading(true);
+        try {
+            // Son içerik kuyruğu
+            const qSnap = await getDocs(query(
+                collection(db, 'seo_content_queue'),
+                orderBy('createdAt', 'desc'),
+                limit(10)
+            ));
+            setContentQueue(qSnap.docs.map(d => ({ id: d.id, ...d.data() })));
 
-                // Backlink fırsatları
-                const oSnap = await getDocs(query(
-                    collection(db, 'seo_opportunities'),
-                    where('status', '==', 'identified'),
-                    limit(10)
-                ));
-                setOpportunities(oSnap.docs.map(d => ({ id: d.id, ...d.data() })));
+            // Backlink fırsatları
+            const oSnap = await getDocs(query(
+                collection(db, 'seo_opportunities'),
+                where('status', '==', 'identified'),
+                limit(10)
+            ));
+            setOpportunities(oSnap.docs.map(d => ({ id: d.id, ...d.data() })));
 
-                // Son rapor
-                const rSnap = await getDocs(query(
-                    collection(db, 'seo_reports'),
-                    orderBy('startedAt', 'desc'),
-                    limit(1)
-                ));
-                if (!rSnap.empty) setReport(rSnap.docs[0].data());
-            } catch (err) {
-                console.error('SEO dashboard load error:', err);
-            } finally {
-                setLoading(false);
-            }
-        };
-        loadData();
+            // Son rapor
+            const rSnap = await getDocs(query(
+                collection(db, 'seo_reports'),
+                orderBy('startedAt', 'desc'),
+                limit(1)
+            ));
+            setReport(rSnap.empty ? null : rSnap.docs[0].data());
+        } catch (err) {
+            console.error('SEO dashboard load error:', err);
+        } finally {
+            setLoading(false);
+        }
     }, []);
+
+    useEffect(() => {
+        loadData();
+    }, [loadData]);
+
+    const formatSeoResult = (payload) => {
+        const result = payload?.result || {};
+        const lines = [
+            `Ülke: ${payload?.country || selectedCountry}`,
+            `Modül: ${payload?.module || selectedModule}`,
+        ];
+
+        const addResult = (label, value) => {
+            if (Array.isArray(value)) {
+                lines.push(`${label}: ${value.length} yeni kayıt`);
+                return;
+            }
+            if (value && typeof value === 'object') {
+                lines.push(`${label}: ${value.created ?? value.items?.length ?? 0} yeni kayıt`);
+                if (value.skipped?.length) lines.push(`Atlanan: ${value.skipped.length}`);
+                if (value.errors?.length) {
+                    lines.push(`Hata: ${value.errors.length}`);
+                    const firstError = value.errors[0]?.message;
+                    if (firstError) lines.push(`İlk hata: ${firstError.slice(0, 180)}`);
+                }
+                return;
+            }
+            if (typeof value === 'number') lines.push(`${label}: ${value}`);
+        };
+
+        if ('content' in result) addResult('Content', result.content);
+        if ('pages' in result) addResult('Programmatic pages', result.pages);
+        if ('opps' in result) addResult('Backlink opportunities', result.opps);
+        if ('issues' in result) addResult('Technical issues', result.issues);
+        if (!Object.keys(result).length) addResult('Sonuç', result);
+
+        return lines.join('\n');
+    };
 
     const handleRun = async () => {
         setRunning(true);
         try {
             const res = await triggerSeo({ country: selectedCountry, module: selectedModule });
-            alert(`✅ SEO Agent tamamlandı!\n${JSON.stringify(res.data?.result || {}, null, 2)}`);
+            await loadData();
+            alert(`✅ SEO Agent tamamlandı!\n${formatSeoResult(res.data)}`);
         } catch (err) {
             alert('❌ Hata: ' + err.message);
         } finally {
@@ -497,16 +540,48 @@ const DCC = () => {
     };
 
     useEffect(() => {
-        const q = query(collection(db, 'users'));
-        const unsubscribe = onSnapshot(q, (snapshot) => {
-            const usersList = snapshot.docs.map(doc => ({
-                id: doc.id,
-                ...doc.data()
-            }));
-            setTenants(usersList);
+        let active = true;
+        const unsubs = [];
+        const lists = { '(default)': [], [DCC_EU_DB_ID]: [] };
+
+        const flush = () => {
+            if (!active) return;
+            const merged = [];
+            Object.keys(lists).forEach((srcDb) => {
+                lists[srcDb].forEach((u) => merged.push({ ...u, _srcDb: srcDb }));
+            });
+            merged.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+            setTenants(merged);
             setLoading(false);
-        });
-        return () => unsubscribe();
+        };
+
+        const setup = (firestore, srcDb) => {
+            try {
+                const q = query(collection(firestore, 'users'));
+                const unsub = onSnapshot(q, (snapshot) => {
+                    lists[srcDb] = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+                    flush();
+                }, (err) => {
+                    // e.g. bayfatura-eu does not exist in some projects (staging) → ignore that source
+                    console.error(`DCC users listener (${srcDb}) error:`, err.code);
+                    lists[srcDb] = [];
+                    flush();
+                });
+                unsubs.push(unsub);
+            } catch (err) {
+                console.error(`DCC users setup (${srcDb}) error:`, err.message);
+                lists[srcDb] = [];
+            }
+        };
+
+        setup(db, '(default)');
+        setup(getDb(DCC_EU_DB_ID), DCC_EU_DB_ID);
+        flush();
+
+        return () => {
+            active = false;
+            unsubs.forEach((u) => u());
+        };
     }, []);
 
     const agentStats = [
@@ -516,17 +591,22 @@ const DCC = () => {
         { name: 'Mail Engine', status: 'Online', health: 95, latency: '1.2s', color: '#f59e0b' }
     ];
 
-    const handleAction = async (userId, updates) => {
+    const handleAction = async (userOrId, updates) => {
         setIsUpdating(true);
         try {
-            const userRef = doc(db, 'users', userId);
-            await updateDoc(userRef, updates);
+            const row = (userOrId && typeof userOrId === 'object')
+                ? userOrId
+                : (tenants.find(t => t.id === userOrId) || selectedTenant || {});
+            const userId = row.id;
+            const targetDb = resolveDccDb(row);
+            await updateDoc(doc(targetDb, 'users', userId), updates);
             
             await addDoc(collection(db, 'audit_logs'), {
                 action: Object.keys(updates).join(', '),
                 targetUserId: userId,
-                targetUserEmail: tenants.find(t => t.id === userId)?.email || 'unknown',
+                targetUserEmail: row.email || tenants.find(t => t.id === userId)?.email || 'unknown',
                 adminEmail: currentUser?.email,
+                database: row._srcDb || '(default)',
                 changes: updates,
                 timestamp: serverTimestamp()
             });
@@ -546,14 +626,49 @@ const DCC = () => {
         if (!selectedTenant) return;
         setIsGranting(true);
         setGrantResult(null);
+        const row = tenants.find(t => t.id === selectedTenant.id) || selectedTenant;
+        const isEuRow = row._srcDb === DCC_EU_DB_ID;
+        let expiresAt = grantDuration === 0
+            ? null
+            : new Date(Date.now() + grantDuration * 24 * 60 * 60 * 1000).toISOString();
         try {
-            const grantFn = httpsCallable(functions, 'grantElitePlan');
-            const res = await grantFn({
-                targetUserId: selectedTenant.id,
-                durationDays: grantDuration,
-                reason: grantReason,
-            });
-            const expiresAt = res.data?.planExpiresAt;
+            if (isEuRow) {
+                // grantElitePlan callable currently operates on (default) only.
+                // EU profiles live in bayfatura-eu, so write there directly
+                // (DCC is super-admin and Firestore rules allow super-admin updates).
+                const targetDb = getDb(DCC_EU_DB_ID);
+                await updateDoc(doc(targetDb, 'users', row.id), {
+                    plan: 'elite',
+                    subscriptionType: 'granted',
+                    planGrantedBy: currentUser?.email || '',
+                    planGrantReason: grantReason || 'admin_grant',
+                    planActivatedAt: serverTimestamp(),
+                    planExpiresAt: expiresAt,
+                });
+                await addDoc(collection(db, 'audit_logs'), {
+                    action: 'grant_elite_plan',
+                    targetUserId: row.id,
+                    targetUserEmail: row.email || 'unknown',
+                    adminEmail: currentUser?.email,
+                    durationDays: grantDuration === 0 ? 'unlimited' : grantDuration,
+                    reason: grantReason || 'admin_grant',
+                    database: DCC_EU_DB_ID,
+                    planExpiresAt: expiresAt,
+                    timestamp: serverTimestamp()
+                });
+            } else {
+                const grantFn = httpsCallable(functions, 'grantElitePlan');
+                const res = await grantFn({
+                    targetUserId: row.id,
+                    durationDays: grantDuration,
+                    reason: grantReason,
+                });
+                // trust server-computed expiry when the callable provided one
+                if (res.data?.planExpiresAt) {
+                    expiresAt = res.data.planExpiresAt;
+                }
+            }
+
             setGrantResult({
                 success: true,
                 msg: grantDuration === 0
@@ -561,8 +676,12 @@ const DCC = () => {
                     : `✅ Elite verildi — ${new Date(expiresAt).toLocaleDateString('tr-TR')} tarihinde sona erer.`,
             });
             // Seçili kullanıcıyı güncelle
-            setSelectedTenant(prev => ({ ...prev, plan: 'elite', subscriptionType: 'granted', planExpiresAt: expiresAt }));
-            setTenants(prev => prev.map(t => t.id === selectedTenant.id ? { ...t, plan: 'elite' } : t));
+            setSelectedTenant(prev => prev && prev.id === row.id ? { ...prev, plan: 'elite', subscriptionType: 'granted', planExpiresAt: expiresAt } : prev);
+            setTenants(prev => prev.map(t =>
+                t.id === row.id && (t._srcDb || '(default)') === (row._srcDb || '(default)')
+                    ? { ...t, plan: 'elite', subscriptionType: 'granted', planExpiresAt: expiresAt }
+                    : t
+            ));
         } catch (err) {
             setGrantResult({ success: false, msg: '❌ Hata: ' + (err.message || 'Bilinmeyen hata') });
         } finally {
@@ -570,10 +689,15 @@ const DCC = () => {
         }
     };
 
-    const handleDelete = async (userId) => {
+    const handleDelete = async (userOrId) => {
         setIsUpdating(true);
         try {
-            await deleteDoc(doc(db, 'users', userId));
+            const row = (userOrId && typeof userOrId === 'object')
+                ? userOrId
+                : (tenants.find(t => t.id === userOrId) || {});
+            const userId = row.id;
+            const targetDb = resolveDccDb(row);
+            await deleteDoc(doc(targetDb, 'users', userId));
             setDeleteTarget(null);
         } catch (error) {
             console.error("Delete Error:", error);
@@ -584,6 +708,11 @@ const DCC = () => {
     };
 
     const isOwner = ['support@bayfatura.com', 'omidbayenderi@gmail.com'].includes(currentUser?.email);
+
+    // A single Auth user can have a profile in both (default) and bayfatura-eu.
+    // For totals, count unique UIDs so identical accounts aren't double counted.
+    const uniqueTenantIds = new Set(tenants.map(t => t.id));
+    const proTenantIds = new Set(tenants.filter(t => t.plan !== 'standard').map(t => t.id));
 
     const filteredTenants = tenants.filter(t => 
         t.name?.toLowerCase().includes(searchQuery.toLowerCase()) || 
@@ -655,7 +784,7 @@ const DCC = () => {
                                         {['standard', 'premium', 'elite'].map(p => (
                                             <button 
                                                 key={p}
-                                                onClick={() => handleAction(selectedTenant.id, { plan: p })}
+                                                onClick={() => handleAction(selectedTenant, { plan: p })}
                                                 disabled={isUpdating}
                                                 style={{ 
                                                     background: selectedTenant.plan === p ? '#10b98120' : '#111',
@@ -674,7 +803,7 @@ const DCC = () => {
                                 <div style={{ gridColumn: 'span 2', marginTop: '10px' }}>
                                     <label style={{ fontSize: '0.75rem', color: '#666', display: 'block', marginBottom: '12px' }}>ACCOUNT ACCESS CONTROL</label>
                                     <button 
-                                        onClick={() => setConfirmAction({ type: 'status', userId: selectedTenant.id, newStatus: selectedTenant.status === 'Suspended' ? 'Active' : 'Suspended' })}
+                                        onClick={() => setConfirmAction({ ...selectedTenant, type: 'status', newStatus: selectedTenant.status === 'Suspended' ? 'Active' : 'Suspended' })}
                                         disabled={isUpdating}
                                         style={{ 
                                             width: '100%', background: selectedTenant.status === 'Suspended' ? '#10b98115' : '#ef444415',
@@ -808,7 +937,7 @@ const DCC = () => {
                                 </button>
                                 <button 
                                     onClick={() => {
-                                        handleAction(confirmAction.userId, { status: confirmAction.newStatus });
+                                        handleAction(confirmAction, { status: confirmAction.newStatus });
                                         setConfirmAction(null);
                                     }}
                                     style={{ flex: 1, background: '#ef4444', border: 'none', color: '#fff', padding: '12px', borderRadius: '12px', cursor: 'pointer', fontWeight: '600' }}
@@ -844,7 +973,7 @@ const DCC = () => {
                                     CANCEL
                                 </button>
                                 <button 
-                                    onClick={() => handleDelete(deleteTarget.id)}
+                                    onClick={() => handleDelete(deleteTarget)}
                                     style={{ flex: 1, background: '#ef4444', border: 'none', color: '#fff', padding: '12px', borderRadius: '12px', cursor: 'pointer', fontWeight: '600' }}
                                 >
                                     DELETE
@@ -893,9 +1022,9 @@ const DCC = () => {
 
                 {/* Metrics Row */}
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '20px', marginBottom: '40px' }}>
-                    <MetricCard title="REAL USERS" value={tenants.length} trend="LIVE" icon={<Users size={20} color="#3b82f6" />} />
-                    <MetricCard title="PRO USERS" value={tenants.filter(t => t.plan !== 'standard').length} trend="PRO" icon={<Crown size={20} color="#f59e0b" />} />
-                    <MetricCard title="ACTIVE SESSIONS" value={Math.floor(tenants.length * 0.4)} trend="ONLINE" icon={<Activity size={20} color="#10b981" />} />
+                    <MetricCard title="REAL USERS" value={uniqueTenantIds.size} trend="LIVE" icon={<Users size={20} color="#3b82f6" />} />
+                    <MetricCard title="PRO USERS" value={proTenantIds.size} trend="PRO" icon={<Crown size={20} color="#f59e0b" />} />
+                    <MetricCard title="ACTIVE SESSIONS" value={Math.floor(uniqueTenantIds.size * 0.4)} trend="ONLINE" icon={<Activity size={20} color="#10b981" />} />
                     <MetricCard title="TOTAL INVOICES" value={orphanStats.reduce((sum, s) => sum + s.invoiceCount, 0)} trend="DB" icon={<Server size={20} color="#8b5cf6" />} />
                 </div>
 
@@ -944,7 +1073,18 @@ const DCC = () => {
                                                 .map(tenant => (
                                                     <tr key={tenant.id}>
                                                         <td style={{ padding: '15px' }}>
-                                                            <div style={{ fontWeight: '600' }}>{tenant.name || 'Anonymous'}</div>
+                                                            <div style={{ fontWeight: '600', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                                                {tenant.name || 'Anonymous'}
+                                                                <span style={{
+                                                                    fontSize: '0.6rem', fontWeight: '700', padding: '2px 6px', borderRadius: '100px',
+                                                                    background: tenant._srcDb === DCC_EU_DB_ID ? '#6366f115' : '#10b98115',
+                                                                    color: tenant._srcDb === DCC_EU_DB_ID ? '#a5b4fc' : '#10b981',
+                                                                    border: `1px solid ${tenant._srcDb === DCC_EU_DB_ID ? '#6366f1' : '#10b981'}`,
+                                                                    textTransform: 'uppercase', letterSpacing: '0.03em'
+                                                                }}>
+                                                                    {tenant._srcDb === DCC_EU_DB_ID ? 'EU' : 'Global'}
+                                                                </span>
+                                                            </div>
                                                             <div style={{ fontSize: '0.75rem', color: '#10b981' }}>{tenant.email || 'N/A'}</div>
                                                         </td>
                                                         <td>

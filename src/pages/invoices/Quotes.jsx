@@ -31,13 +31,8 @@ const Quotes = () => {
 
     const handleRestore = async (quote) => {
         try {
-            const result = await restoreQuote(quote.id);
-            showToast(
-                result?.ghost
-                    ? (appLanguage === 'tr' ? 'Teklif yerel önbellekten temizlendi' : 'Angebot aus dem lokalen Cache entfernt')
-                    : (appLanguage === 'tr' ? 'Teklif geri yüklendi' : 'Angebot wiederhergestellt'),
-                'success'
-            );
+            await restoreQuote(quote.id);
+            showToast(appLanguage === 'tr' ? 'Teklif geri yüklendi' : 'Angebot wiederhergestellt', 'success');
         } catch (err) {
             showToast(appLanguage === 'tr' ? 'Teklif geri yüklenemedi: ' + err.message : 'Angebot konnte nicht wiederhergestellt werden: ' + err.message, 'error');
         }
@@ -52,13 +47,8 @@ const Quotes = () => {
         const target = deleteConfirm;
         setDeleteConfirm(null);
         try {
-            const result = await deleteQuote(target.id);
-            showToast(
-                result?.ghost
-                    ? (appLanguage === 'tr' ? 'Teklif yerel önbellekten temizlendi' : 'Angebot aus dem lokalen Cache entfernt')
-                    : (appLanguage === 'tr' ? 'Teklif çöp kutusuna taşındı' : 'Angebot in den Papierkorb verschoben'),
-                'info'
-            );
+            await deleteQuote(target.id);
+            showToast(appLanguage === 'tr' ? 'Teklif çöp kutusuna taşındı' : 'Angebot in den Papierkorb verschoben', 'info');
         } catch (err) {
             showToast(appLanguage === 'tr' ? 'Teklif silinemedi: ' + err.message : 'Angebot konnte nicht gelöscht werden: ' + err.message, 'error');
         }
@@ -69,13 +59,8 @@ const Quotes = () => {
         const target = deletePermanentConfirm;
         setDeletePermanentConfirm(null);
         try {
-            const result = await deleteQuotePermanently(target.id);
-            showToast(
-                result?.ghost
-                    ? (appLanguage === 'tr' ? 'Teklif yerel önbellekten temizlendi' : 'Angebot aus dem lokalen Cache entfernt')
-                    : (appLanguage === 'tr' ? 'Teklif kalıcı olarak silindi' : 'Angebot endgültig gelöscht'),
-                'success'
-            );
+            await deleteQuotePermanently(target.id);
+            showToast(appLanguage === 'tr' ? 'Teklif kalıcı olarak silindi' : 'Angebot endgültig gelöscht', 'success');
         } catch (err) {
             showToast(appLanguage === 'tr' ? 'Teklif kalıcı olarak silinemedi: ' + err.message : 'Angebot konnte nicht endgültig gelöscht werden: ' + err.message, 'error');
         }

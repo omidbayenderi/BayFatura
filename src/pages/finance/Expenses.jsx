@@ -78,13 +78,8 @@ const Expenses = () => {
 
     const handleRestore = async (exp) => {
         try {
-            const result = await restoreExpense(exp.id);
-            showToast(
-                result?.ghost
-                    ? (appLanguage === 'tr' ? 'Gider yerel önbellekten temizlendi' : 'Ausgabe aus dem lokalen Cache entfernt')
-                    : (appLanguage === 'tr' ? 'Gider geri yüklendi' : 'Ausgabe wiederhergestellt'),
-                'success'
-            );
+            await restoreExpense(exp.id);
+            showToast(appLanguage === 'tr' ? 'Gider geri yüklendi' : 'Ausgabe wiederhergestellt', 'success');
         } catch (err) {
             showToast(appLanguage === 'tr' ? 'Gider geri yüklenemedi: ' + err.message : 'Ausgabe konnte nicht wiederhergestellt werden: ' + err.message, 'error');
         }
@@ -626,13 +621,8 @@ const Expenses = () => {
                     const target = deleteConfirm;
                     setDeleteConfirm(null);
                     try {
-                        const result = await deleteExpense(target.id);
-                        showToast(
-                            result?.ghost
-                                ? (appLanguage === 'tr' ? 'Gider yerel önbellekten temizlendi' : 'Ausgabe aus dem lokalen Cache entfernt')
-                                : (appLanguage === 'tr' ? 'Gider çöp kutusuna taşındı' : 'Ausgabe in den Papierkorb verschoben'),
-                            'info'
-                        );
+                        await deleteExpense(target.id);
+                        showToast(appLanguage === 'tr' ? 'Gider çöp kutusuna taşındı' : 'Ausgabe in den Papierkorb verschoben', 'info');
                     } catch (err) {
                         showToast(appLanguage === 'tr' ? 'Gider silinemedi: ' + err.message : 'Ausgabe konnte nicht gelöscht werden: ' + err.message, 'error');
                     }
@@ -651,13 +641,8 @@ const Expenses = () => {
                     const target = deletePermanentConfirm;
                     setDeletePermanentConfirm(null);
                     try {
-                        const result = await deleteExpensePermanently(target.id);
-                        showToast(
-                            result?.ghost
-                                ? (appLanguage === 'tr' ? 'Gider yerel önbellekten temizlendi' : 'Ausgabe aus dem lokalen Cache entfernt')
-                                : (appLanguage === 'tr' ? 'Gider kalıcı olarak silindi' : 'Ausgabe endgültig gelöscht'),
-                            'success'
-                        );
+                        await deleteExpensePermanently(target.id);
+                        showToast(appLanguage === 'tr' ? 'Gider kalıcı olarak silindi' : 'Ausgabe endgültig gelöscht', 'success');
                     } catch (err) {
                         showToast(appLanguage === 'tr' ? 'Gider kalıcı olarak silinemedi: ' + err.message : 'Ausgabe konnte nicht endgültig gelöscht werden: ' + err.message, 'error');
                     }

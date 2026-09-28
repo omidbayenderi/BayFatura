@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { usePanel } from '../../context/PanelContext';
-import { db } from '../../lib/firebase';
+import { getDb } from '../../lib/firebase';
 import { sendInvitationEmail } from '../../lib/emailService';
 import {
     collection,
@@ -73,6 +73,8 @@ const Team = () => {
     const { currentUser, isPro } = useAuth();
     const { t, appLanguage } = useLanguage();
     const { showToast } = usePanel();
+    // Team verileri kullanıcının atandığı DB'de tutulur (global veya EU)
+    const db = getDb(currentUser?._db);
 
     const [showInviteModal, setShowInviteModal] = useState(false);
     const [searchQuery, setSearchQuery] = useState('');
@@ -297,8 +299,8 @@ const Team = () => {
                     </div>
                 </div>
 
-                {/* Team List */}
-                <div className="table-scroll">
+                {/* Team List — Desktop */}
+                <div className="table-scroll list-desktop-table">
                     <table className="modern-table">
                         <thead>
                             <tr>
@@ -372,6 +374,44 @@ const Team = () => {
                         </tbody>
                     </table>
                 </div>
+                {/* Mobile cards */}
+                <div className="list-mobile-cards">
+                    {filteredMembers.length === 0 && (
+                        <div className="lmc-empty">{t('nothingFound')}</div>
+                    )}
+                    {filteredMembers.map(member => {
+                        const memberName = member.name || member.email || '-';
+                        const memberRole = roles[member.role] || roles.member;
+                        const memberStatus = getMemberStatus(member.status);
+                        return (
+                            <div key={member.id} className="lmc-row lmc-row-team">
+                                <div className="lmc-top">
+                                    <div className="member-info">
+                                        <div className={`member-avatar-base ${member.role === 'owner' ? 'member-avatar-owner' : ''}`}>
+                                            {memberName.charAt(0).toUpperCase()}
+                                        </div>
+                                        <div>
+                                            <div className="member-name">{memberName}</div>
+                                            <div className="member-email">{member.email}</div>
+                                        </div>
+                                    </div>
+                                    <div className="lmc-actions">
+                                        {(member.status === 'pending' || member.status === 'email_failed') && (
+                                            <button className="icon-btn" onClick={() => copyInviteLink(buildInviteLink(member.id, member.email))}><Copy size={18} /></button>
+                                        )}
+                                        {member.role !== 'owner' && (
+                                            <button className="icon-btn delete delete-btn-red" onClick={() => handleDelete(member.id)}><Trash2 size={18} /></button>
+                                        )}
+                                    </div>
+                                </div>
+                                <div className="lmc-bottom">
+                                    <div className={`role-badge-base role-badge-${member.role}`}>{memberRole.icon}{memberRole.label}</div>
+                                    <div className={`badge ${memberStatus.className}`}>{memberStatus.label}</div>
+                                </div>
+                            </div>
+                        );
+                    })}
+                </div>
             </div>
 
             {/* Invite Modal */}
@@ -385,17 +425,29 @@ const Team = () => {
                             className="modal-content modal-content-sm"
                             onClick={(e) => e.stopPropagation()}
                         >
-                            <div className="modal-header modal-header-centered">
-                                <div className="modal-text-center">
-                                    <div className="modal-icon-container">
-                                        <UserPlus size={28} />
+                            <div className="modal-header invite-modal-header">
+                                <div className="invite-header-left">
+                                    <div className="invite-header-icon">
+                                        <UserPlus size={26} />
                                     </div>
-                                    <h2 className="modal-title-lg">{t('inviteToTeam')}</h2>
-                                    <p className="modal-desc">{t('inviteDesc')}</p>
+                                    <div>
+                                        <h2 className="modal-title-lg">{t('inviteToTeam')}</h2>
+                                        <p className="modal-desc">{t('inviteDesc')}</p>
+                                    </div>
                                 </div>
                                 <button className="modal-close modal-close-round" onClick={() => setShowInviteModal(false)}>
                                     <X size={18} />
                                 </button>
+                            </div>
+
+                            <div className="invite-member-preview">
+                                <div className="invite-member-avatar">
+                                    {(inviteData.name || inviteData.email || '?').trim().charAt(0).toUpperCase()}
+                                </div>
+                                <div className="invite-member-meta">
+                                    <strong>{inviteData.name.trim() || t('teamMemberNamePlaceholder')}</strong>
+                                    <span>{inviteData.email.trim() || t('teamMemberEmailPlaceholder')}</span>
+                                </div>
                             </div>
 
                             <form onSubmit={handleInvite} className="invite-form">
@@ -459,6 +511,10 @@ const Team = () => {
                                     </div>
                                 </div>
 
+                                <p className="invite-form-note">
+                                    <ShieldCheck size={14} />
+                                    {t('inviteNote')}
+                                </p>
                                 <button
                                     type="submit"
                                     className="primary-btn submit-btn"

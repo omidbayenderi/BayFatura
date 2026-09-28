@@ -71,7 +71,7 @@ const Sidebar = ({ isOpen, closeSidebar }) => {
                             style={{ fontSize: '0.7rem', opacity: 0.7, textTransform: 'capitalize' }}
                             title={currentUser?.role ? `role: ${currentUser.role}` : ''}
                         >
-                            {getPlanLabel(currentUser?.plan, appLanguage)}
+                            {getPlanLabel(currentUser, appLanguage)}
                         </span>
                     </div>
                 </div>

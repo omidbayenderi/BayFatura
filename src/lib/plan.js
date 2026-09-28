@@ -29,21 +29,70 @@ const PLAN_TRANSLATIONS = {
     pt: { Free: 'Grátis', Elite: 'Elite', Premium: 'Premium' },
 };
 
+export const SUPER_ADMIN_EMAILS = ['support@bayfatura.com', 'omidbayenderi@gmail.com'];
+
 /**
- * Returns the localized package name for a stored plan value.
- * @param {string|null|undefined} plan - e.g. 'standard', 'elite', 'premium'
+ * Returns whether an email belongs to a super-admin.
+ */
+export const isSuperAdmin = (email) => {
+    if (!email) return false;
+    return SUPER_ADMIN_EMAILS.includes(String(email).trim().toLowerCase());
+};
+
+/**
+ * Returns whether a given user or role/email qualifies for admin/owner privileges.
+ */
+export const isAdminUser = (userOrEmail, role) => {
+    if (!userOrEmail) return false;
+    if (typeof userOrEmail === 'string') {
+        return isSuperAdmin(userOrEmail) || ['admin', 'owner', 'super-admin'].includes(role);
+    }
+    const email = userOrEmail.email;
+    const userRole = userOrEmail.role;
+    return isSuperAdmin(email) || ['admin', 'owner', 'super-admin'].includes(userRole);
+};
+
+/**
+ * Returns the effective plan for a user.
+ * Admin/super-admin users always enjoy 'elite' tier access.
+ */
+export const getEffectivePlan = (user) => {
+    if (!user) return 'standard';
+    if (typeof user === 'string') return user;
+    if (isAdminUser(user)) {
+        return 'elite';
+    }
+    return user.plan || 'standard';
+};
+
+/**
+ * Returns the localized package name for a stored plan value or user object.
+ * @param {string|object|null|undefined} planOrUser - e.g. 'standard', 'elite', or currentUser object
  * @param {string} [lang] - app language code ('en' | 'tr' | ...). Defaults to English.
  * @returns {string}
  */
-export const getPlanLabel = (plan, lang = 'en') => {
-    const key = PLAN_EN[plan];
+export const getPlanLabel = (planOrUser, lang = 'en') => {
+    let plan = planOrUser;
+    if (planOrUser && typeof planOrUser === 'object') {
+        plan = getEffectivePlan(planOrUser);
+    }
+    const normalized = String(plan || 'standard').toLowerCase();
+    const key = PLAN_EN[normalized];
     if (!key) return String(plan || 'Free');
     const langMap = PLAN_TRANSLATIONS[lang];
     return langMap && langMap[key] ? langMap[key] : key;
 };
 
 /**
- * True when the user has a paid (Elite/Premium) plan.
+ * True when the user has a paid (Elite/Premium) plan or admin privileges.
  * Mirrors AuthContext.isPro but usable outside the context.
  */
-export const isPaidPlan = (plan) => ['elite', 'premium'].includes(plan);
+export const isPaidPlan = (userOrPlan) => {
+    if (!userOrPlan) return false;
+    if (typeof userOrPlan === 'object') {
+        if (isAdminUser(userOrPlan)) return true;
+        const plan = getEffectivePlan(userOrPlan);
+        return ['elite', 'premium', 'elite_monthly', 'elite_yearly'].includes(plan);
+    }
+    return ['elite', 'premium', 'elite_monthly', 'elite_yearly'].includes(String(userOrPlan).toLowerCase());
+};
