@@ -8,7 +8,7 @@ service cloud.firestore {
     }
 
     function isSuperAdmin() {
-      return isAuthenticated() && request.auth.token.email in ['support@bayfatura.com', 'omidbayenderi@gmail.com'];
+      return isAuthenticated() && request.auth.token.email in ['support@bayfatura.com', 'support@bayinvoice.com', 'omidbayenderi@gmail.com'];
     }
 
     function userEditableKeys() {

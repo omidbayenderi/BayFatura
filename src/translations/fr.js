@@ -678,4 +678,13 @@ export default {
     trustedByGrowth: 'Fait confiance par des milliers d\'entreprises',
     runMatcher: 'Exécuter la correspondance',
     errorOccurred: 'Une erreur est survenue.',
+    priceModeNet: 'HT (hors TVA)',
+    priceModeGross: 'TTC (TVA incluse)',
+    netShort: 'HT',
+    grossShort: 'TTC',
+    savedOfflineSyncPending: 'Hors ligne — enregistré sur l’appareil, synchronisation automatique dès le retour de la connexion.',
+    offlineBanner: 'Mode hors ligne — Les nouveaux documents sont stockés localement et synchronisés dès que la connexion revient.',
+    offlineSyncedSuccess: 'Documents hors ligne synchronisés avec la base de données.',
+    pendingSyncBadge: 'Éléments en attente de synchronisation',
+    syncNow: 'Synchroniser',
 };

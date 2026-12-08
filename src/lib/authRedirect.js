@@ -1,5 +1,26 @@
 export const AUTH_REDIRECT_TARGET_KEY = 'bayfatura.auth.redirectTarget';
 export const AUTH_REDIRECT_ERROR_KEY = 'bayfatura.auth.redirectError';
+export const AUTH_REDIRECT_PENDING_KEY = 'bayfatura.auth.redirectPending';
+
+export const markAuthRedirectPending = () => {
+    if (typeof window === 'undefined') return;
+    try {
+        window.sessionStorage.setItem(AUTH_REDIRECT_PENDING_KEY, '1');
+    } catch {
+        // Ignore storage restrictions
+    }
+};
+
+export const consumeAuthRedirectPending = () => {
+    if (typeof window === 'undefined') return false;
+    try {
+        const pending = window.sessionStorage.getItem(AUTH_REDIRECT_PENDING_KEY) === '1';
+        window.sessionStorage.removeItem(AUTH_REDIRECT_PENDING_KEY);
+        return pending;
+    } catch {
+        return false;
+    }
+};
 
 export const normalizeAuthRedirectTarget = (target) => {
     if (typeof target !== 'string' || !target.startsWith('/')) {

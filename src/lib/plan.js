@@ -29,7 +29,7 @@ const PLAN_TRANSLATIONS = {
     pt: { Free: 'Grátis', Elite: 'Elite', Premium: 'Premium' },
 };
 
-export const SUPER_ADMIN_EMAILS = ['support@bayfatura.com', 'omidbayenderi@gmail.com'];
+export const SUPER_ADMIN_EMAILS = ['support@bayfatura.com', 'support@bayinvoice.com', 'omidbayenderi@gmail.com'];
 
 /**
  * Returns whether an email belongs to a super-admin.
@@ -40,21 +40,24 @@ export const isSuperAdmin = (email) => {
 };
 
 /**
- * Returns whether a given user or role/email qualifies for admin/owner privileges.
+ * Returns whether a given user or role/email qualifies for platform super-admin privileges.
+ * Note: Tenant company owners have `role: 'admin'` or `'owner'` on their own account —
+ * that is an in-tenant role and must NOT grant platform-level Elite or super-admin access.
  */
 export const isAdminUser = (userOrEmail, role) => {
     if (!userOrEmail) return false;
     if (typeof userOrEmail === 'string') {
-        return isSuperAdmin(userOrEmail) || ['admin', 'owner', 'super-admin'].includes(role);
+        return isSuperAdmin(userOrEmail) || role === 'super-admin';
     }
     const email = userOrEmail.email;
     const userRole = userOrEmail.role;
-    return isSuperAdmin(email) || ['admin', 'owner', 'super-admin'].includes(userRole);
+    return isSuperAdmin(email) || userRole === 'super-admin';
 };
 
 /**
  * Returns the effective plan for a user.
- * Admin/super-admin users always enjoy 'elite' tier access.
+ * Only platform super-admins always enjoy 'elite' tier access;
+ * regular tenant users ('admin' / 'owner' / 'member') use their stored plan ('standard' = Free).
  */
 export const getEffectivePlan = (user) => {
     if (!user) return 'standard';

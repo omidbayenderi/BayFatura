@@ -71,11 +71,11 @@ const Quotes = () => {
         updateQuote(id, { status: newStatus });
     };
 
-    const handleConvert = (quote) => {
+    const handleConvert = async (quote) => {
         if (!quote) return;
 
         // Destructure to separate ID and type from rest of data
-        const { id, type, ...rest } = quote;
+        const { id, type, _pendingSync, ...rest } = quote;
 
         // Create new invoice object
         const newInvoiceData = {
@@ -89,16 +89,19 @@ const Quotes = () => {
             createdAt: new Date().toISOString()
         };
 
-        // Save as new invoice
-        const savedInvoice = saveInvoice(newInvoiceData);
+        try {
+            const savedInvoice = await saveInvoice(newInvoiceData);
+            await updateQuote(quote.id, { status: 'accepted' }).catch(() => {});
 
-        // Optionally mark quote as accepted
-        updateQuote(quote.id, { status: 'accepted' });
-
-        // Navigate to edit the new invoice with short delay
-        setTimeout(() => {
-            navigate(`/invoice/${savedInvoice.id}/edit`);
-        }, 300);
+            if (savedInvoice?.id) {
+                navigate(`/invoice/${savedInvoice.id}/edit`);
+            } else {
+                navigate('/archive');
+            }
+        } catch (err) {
+            console.error('Quote conversion failed:', err);
+            showToast((t('saveFailed') || 'Save failed') + ' ' + (err?.message || ''), 'error');
+        }
     };
 
     // Get the first industry field name for display in the table

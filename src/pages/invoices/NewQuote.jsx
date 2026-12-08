@@ -7,6 +7,7 @@ import { useNavigate } from 'react-router-dom';
 import { useLanguage } from '../../context/LanguageContext';
 import { usePanel } from '../../context/PanelContext';
 import { getIndustryFields } from '../../config/industryFields';
+import { calculateInvoiceTotals, getNetUnitPrice, normalizeItemsForDocument } from '../../lib/invoiceMath';
 import jsPDF from 'jspdf';
 
 const INDUSTRY_ICONS = {
@@ -36,7 +37,8 @@ const NewQuote = () => {
         invoiceNumber: 'AN-' + new Date().getFullYear() + '-' + String(Math.floor(Math.random() * 1000)).padStart(4, '0'),
         date: new Date().toISOString().split('T')[0],
         currency: companyProfile.defaultCurrency || 'EUR',
-        taxRate: companyProfile.defaultTaxRate || 19,
+        taxRate: companyProfile.kleinunternehmer ? 0 : (companyProfile.defaultTaxRate || 19),
+        priceMode: 'net',
         status: 'draft',
         items: [{ description: '', quantity: 1, price: 0 }],
         footerNote: '',
@@ -78,6 +80,12 @@ const NewQuote = () => {
         }));
     };
 
+    const effectiveTaxRate = (companyProfile.kleinunternehmer === true || companyProfile.kleinunternehmer === 'true')
+        ? 0
+        : (parseFloat(invoiceData.taxRate || 0) || 0);
+
+    const normalizedItems = normalizeItemsForDocument(invoiceData.items, effectiveTaxRate, invoiceData.priceMode);
+
     // Merge Profile + Invoice Data for the Paper
     const fullData = {
         // Map Context Profile to Paper Props
@@ -107,19 +115,15 @@ const NewQuote = () => {
 
         // Quote Specifics
         ...invoiceData,
+        items: normalizedItems,
+        taxRate: effectiveTaxRate,
         language: invoiceLanguage,
         // Flatten industryData for paper
         ...invoiceData.industryData
     };
 
     // Calculate totals for UI
-    const calculateTotals = () => {
-        const subtotal = invoiceData.items.reduce((sum, item) => sum + (parseFloat(item.quantity || 0) * parseFloat(item.price || 0)), 0);
-        const tax = subtotal * (parseFloat(invoiceData.taxRate || 0) / 100);
-        const total = subtotal + tax;
-        return { subtotal, tax, total };
-    };
-    const totals = calculateTotals();
+    const totals = calculateInvoiceTotals(invoiceData.items, effectiveTaxRate, invoiceData.priceMode);
 
     const handleSaveAndPrint = async () => {
         try {
@@ -127,10 +131,16 @@ const NewQuote = () => {
             // 1. Save to Quotes List
             const newQuote = await saveQuote({
                 ...invoiceData,
+                items: normalizedItems,
+                taxRate: effectiveTaxRate,
                 ...totals,
                 senderSnapshot: companyProfile,
                 language: invoiceLanguage
             });
+
+            if (newQuote?._pendingSync) {
+                showToast(t('savedOfflineSyncPending'), 'info');
+            }
 
             // 2. Navigate to Quote View with autoprint
             if (newQuote && newQuote.id) {
@@ -261,15 +271,39 @@ const NewQuote = () => {
                     </div>
 
                     <div className="card full-width">
-                        <div className="card-header">
+                        <div className="card-header" style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
                             <h3>{companyProfile.industry === 'general' ? t('genericService') : t('items')}</h3>
+                            <div style={{ display: 'flex', gap: '4px', padding: '4px', background: 'rgba(255,255,255,0.04)', borderRadius: '10px' }}>
+                                {['net', 'gross'].map((mode) => (
+                                    <button
+                                        key={mode}
+                                        type="button"
+                                        onClick={() => setInvoiceData((prev) => ({ ...prev, priceMode: mode }))}
+                                        style={{
+                                            padding: '6px 12px',
+                                            borderRadius: '7px',
+                                            border: 'none',
+                                            cursor: 'pointer',
+                                            fontSize: '0.8rem',
+                                            fontWeight: '600',
+                                            background: invoiceData.priceMode === mode ? 'var(--primary)' : 'transparent',
+                                            color: invoiceData.priceMode === mode ? '#fff' : 'var(--text-secondary)',
+                                            transition: 'all 0.15s ease',
+                                        }}
+                                    >
+                                        {mode === 'net' ? t('priceModeNet') : t('priceModeGross')}
+                                    </button>
+                                ))}
+                            </div>
                         </div>
                         <table className="items-editor-table">
                             <thead>
                                 <tr>
                                     <th>{t('description')}</th>
                                     <th style={{ width: '80px' }}>{t('quantity')}</th>
-                                    <th style={{ width: '100px' }}>{t('price')} ({invoiceData.currency === 'TRY' ? '₺' : invoiceData.currency === 'USD' ? '$' : invoiceData.currency === 'GBP' ? '£' : '€'})</th>
+                                    <th style={{ width: '130px' }}>
+                                        {t('price')} ({invoiceData.priceMode === 'gross' ? t('grossShort') : t('netShort')}) ({invoiceData.currency === 'TRY' ? '₺' : invoiceData.currency === 'USD' ? '$' : invoiceData.currency === 'GBP' ? '£' : '€'})
+                                    </th>
                                     <th style={{ width: '40px' }}></th>
                                 </tr>
                             </thead>
@@ -283,7 +317,12 @@ const NewQuote = () => {
                                             <input type="number" className="form-input" value={item.quantity} onChange={(e) => handleItemChange(index, 'quantity', e.target.value)} />
                                         </td>
                                         <td>
-                                            <input type="number" className="form-input" value={item.price} onChange={(e) => handleItemChange(index, 'price', e.target.value)} />
+                                            <input type="number" step="0.01" className="form-input" value={item.price} onChange={(e) => handleItemChange(index, 'price', e.target.value)} />
+                                            {invoiceData.priceMode === 'gross' && effectiveTaxRate > 0 && parseFloat(item.price || 0) > 0 && (
+                                                <small style={{ display: 'block', fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: '3px' }}>
+                                                    {t('netShort')}: {getNetUnitPrice(item.price, effectiveTaxRate, 'gross').toFixed(2)} {invoiceData.currency === 'TRY' ? '₺' : invoiceData.currency === 'USD' ? '$' : invoiceData.currency === 'GBP' ? '£' : '€'}
+                                                </small>
+                                            )}
                                         </td>
                                         <td>
                                             <button className="icon-btn delete" onClick={() => deleteItem(index)}>
@@ -300,7 +339,7 @@ const NewQuote = () => {
 
                         <div className="mini-totals">
                             <div className="row"><span>{t('subtotal')}:</span> <span>{totals.subtotal.toFixed(2)} {invoiceData.currency === 'TRY' ? '₺' : invoiceData.currency === 'USD' ? '$' : invoiceData.currency === 'GBP' ? '£' : '€'}</span></div>
-                            <div className="row"><span>{t('tax')} ({invoiceData.taxRate}%):</span> <span>{totals.tax.toFixed(2)} {invoiceData.currency === 'TRY' ? '₺' : invoiceData.currency === 'USD' ? '$' : invoiceData.currency === 'GBP' ? '£' : '€'}</span></div>
+                            <div className="row"><span>{t('tax')} ({effectiveTaxRate}%):</span> <span>{totals.tax.toFixed(2)} {invoiceData.currency === 'TRY' ? '₺' : invoiceData.currency === 'USD' ? '$' : invoiceData.currency === 'GBP' ? '£' : '€'}</span></div>
                             <div className="row total"><span>{t('total')}:</span> <span>{totals.total.toFixed(2)} {invoiceData.currency === 'TRY' ? '₺' : invoiceData.currency === 'USD' ? '$' : invoiceData.currency === 'GBP' ? '£' : '€'}</span></div>
                         </div>
                     </div>

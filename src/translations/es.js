@@ -662,4 +662,13 @@ export default {
     trustedByGrowth: 'Confiado por miles de empresas',
     runMatcher: 'Ejecutar coincidencia',
     errorOccurred: 'Se produjo un error.',
+    priceModeNet: 'Neto (sin IVA)',
+    priceModeGross: 'Bruto (IVA incl.)',
+    netShort: 'Neto',
+    grossShort: 'Bruto',
+    savedOfflineSyncPending: 'Sin internet — guardado en el dispositivo, se sincronizará automáticamente al reconectar.',
+    offlineBanner: 'Modo sin conexión — Los registros nuevos se guardan en el dispositivo y se sincronizan al recuperar la conexión.',
+    offlineSyncedSuccess: 'Registros sin conexión sincronizados con la base de datos.',
+    pendingSyncBadge: 'Registros pendientes de sincronización',
+    syncNow: 'Sincronizar ahora',
 };

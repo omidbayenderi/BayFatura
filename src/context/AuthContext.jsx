@@ -24,7 +24,11 @@ import { doc, getDoc, setDoc, deleteDoc } from 'firebase/firestore';
 import { isNativePlatform } from '../lib/platform';
 import { nativeSignInWithGoogle, isNativeAuthAvailable, NativeAuthError } from '../lib/nativeAuth';
 import { setUserId as setCrashlyticsUserId } from '../lib/nativeCrashlytics';
-import { saveAuthRedirectError } from '../lib/authRedirect';
+import {
+    saveAuthRedirectError,
+    markAuthRedirectPending,
+    consumeAuthRedirectPending,
+} from '../lib/authRedirect';
 import { getSocialAuthErrorMessage, isExpectedSocialAuthSetupError } from '../lib/authErrors';
 import { shouldUseRedirectForWebAuth } from '../lib/webAuthFlow';
 
@@ -51,10 +55,21 @@ const shouldFallbackToRedirect = (err) => {
     ].includes(code);
 };
 
+const withTimeout = (promise, ms = 4000) => {
+    let timer;
+    return Promise.race([
+        promise,
+        new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error('Operation timed out')), ms);
+        }),
+    ]).finally(() => clearTimeout(timer));
+};
+
 const signInWithWebProvider = async (provider, label) => {
     try {
         if (shouldUseRedirectForWebAuth()) {
             console.info(`[Auth] ${label} using redirect login for Safari/WebKit compatibility.`);
+            markAuthRedirectPending();
             await signInWithRedirect(auth, provider);
             return { success: true, redirecting: true };
         }
@@ -71,6 +86,7 @@ const signInWithWebProvider = async (provider, label) => {
             throw popupErr;
         }
 
+        markAuthRedirectPending();
         await signInWithRedirect(auth, provider);
         return { success: true, redirecting: true };
     }
@@ -79,6 +95,8 @@ const signInWithWebProvider = async (provider, label) => {
 export const AuthProvider = ({ children }) => {
     const [currentUser, setCurrentUser] = useState(null);
     const [loading, setLoading] = useState(true);
+    const [authRedirectError, setAuthRedirectError] = useState('');
+    const clearAuthRedirectError = useCallback(() => setAuthRedirectError(''), []);
     const useFirebase = isFirebaseConfigured();
 
     const syncFirebaseUser = useCallback(async (user) => {
@@ -100,7 +118,7 @@ export const AuthProvider = ({ children }) => {
             if (!assignedDbId) {
                 try {
                     const euDb = getEuDb();
-                    const euDoc = await getDoc(doc(euDb, 'users', user.uid));
+                    const euDoc = await withTimeout(getDoc(doc(euDb, 'users', user.uid)), 4000);
                     if (euDoc.exists()) {
                         assignedDbId = 'bayfatura-eu';
                     }
@@ -120,7 +138,7 @@ export const AuthProvider = ({ children }) => {
 
             if (userDoc.exists()) {
                 const data = userDoc.data();
-                const isAdmin = isSuper || isAdminUser({ email: user.email, role: data.role });
+                const isAdmin = isSuper;
                 let updates = {};
                 if (!data.email && user.email) {
                     updates = { ...updates, email: user.email };
@@ -134,7 +152,7 @@ export const AuthProvider = ({ children }) => {
                     updates = { ...updates, avatar: user.photoURL };
                 }
 
-                // Süreli verilen Elite plan dolmuşsa otomatik düşür (SADECE normal kullanıcılar için; Admin/Super-Admin asla düşürülmez!)
+                // Süreli verilen Elite plan dolmuşsa otomatik düşür (SADECE normal kullanıcılar için; Super-Admin asla düşürülmez!)
                 if (
                     !isAdmin &&
                     data.subscriptionType === 'granted' &&
@@ -150,7 +168,7 @@ export const AuthProvider = ({ children }) => {
                     };
                 }
 
-                // Admin veya Super-admin kullanıcılar için plan güvencesi (Elite ve Lifetime):
+                // Super-admin kullanıcılar için plan güvencesi (Elite ve Lifetime):
                 if (isAdmin) {
                     if (data.plan !== 'elite') {
                         updates.plan = 'elite';
@@ -229,17 +247,40 @@ export const AuthProvider = ({ children }) => {
             return;
         }
 
+        let isMounted = true;
+        let redirectSettled = false;
+        let authSettled = false;
+
+        const maybeFinishLoading = () => {
+            if (isMounted && redirectSettled && authSettled) {
+                setLoading(false);
+            }
+        };
+
         // Handle redirect result (crucial for Safari & redirect flows)
         getRedirectResult(auth)
             .then(async (result) => {
+                const hadPendingRedirect = consumeAuthRedirectPending();
                 if (result?.user) {
                     console.log("Redirect login successful:", result.user.email);
                     await syncFirebaseUser(result.user);
+                } else if (hadPendingRedirect && !auth.currentUser) {
+                    const msg = 'Social sign-in could not complete in this mobile browser (storage/cookies blocked). Please allow cookies or sign in with email and password.';
+                    saveAuthRedirectError({ message: msg });
+                    if (isMounted) setAuthRedirectError(msg);
                 }
             })
             .catch((error) => {
+                consumeAuthRedirectPending();
                 console.error("Redirect login callback error:", error);
                 saveAuthRedirectError(error);
+                if (isMounted) {
+                    setAuthRedirectError(getSocialAuthErrorMessage('Social', error));
+                }
+            })
+            .finally(() => {
+                redirectSettled = true;
+                maybeFinishLoading();
             });
         
         const unsubscribe = onAuthStateChanged(auth, async (user) => {
@@ -248,16 +289,22 @@ export const AuthProvider = ({ children }) => {
             } else {
                 setCurrentUser(null);
             }
-            setLoading(false);
+            authSettled = true;
+            maybeFinishLoading();
         });
 
-        return unsubscribe;
+        return () => {
+            isMounted = false;
+            unsubscribe();
+        };
     }, [syncFirebaseUser, useFirebase]);
 
     const login = async (e, p) => {
         try {
-            await signInWithEmailAndPassword(auth, e, p);
-            return { success: true };
+            const cleanEmail = String(e || '').trim();
+            const cred = await signInWithEmailAndPassword(auth, cleanEmail, p);
+            const appUser = await syncFirebaseUser(cred.user);
+            return { success: true, appUser };
         } catch (err) {
             const errCode = err?.code || '';
             const errMsg = err?.message || 'Login failed.';
@@ -322,15 +369,19 @@ export const AuthProvider = ({ children }) => {
     
     const register = async (userData) => {
         try {
-            const { user } = await import('firebase/auth').then(m => m.createUserWithEmailAndPassword(auth, userData.email, userData.password));
+            const cleanEmail = String(userData?.email || '').trim();
+            const cleanName = String(userData?.name || 'User').trim() || 'User';
+            const cleanCompany = String(userData?.companyName || '').trim();
+            const { user } = await createUserWithEmailAndPassword(auth, cleanEmail, userData.password);
             
             const userCountry = userData.country || '';
             const assignedDbId = getDbIdForCountry(userCountry);
             const userDb = getDb(assignedDbId);
+            const userRef = doc(userDb, 'users', user.uid);
 
             const initialData = {
-                name: userData.name || 'User',
-                companyName: userData.companyName || '',
+                name: cleanName,
+                companyName: cleanCompany,
                 email: user.email,
                 country: userCountry,
                 plan: 'standard',
@@ -341,19 +392,55 @@ export const AuthProvider = ({ children }) => {
                 _db: assignedDbId,
             };
 
-            // Write to assigned DB (eu or global)
-            await setDoc(doc(userDb, 'users', user.uid), initialData);
+            // Avoid race condition with onUserCreated trigger or onAuthStateChanged
+            const existingSnap = await getDoc(userRef).catch(() => null);
+            if (existingSnap && existingSnap.exists()) {
+                await setDoc(userRef, {
+                    name: cleanName,
+                    companyName: cleanCompany,
+                    ...(userCountry ? { country: userCountry } : {}),
+                }, { merge: true });
+            } else {
+                try {
+                    await setDoc(userRef, initialData);
+                } catch (writeErr) {
+                    if (writeErr?.code === 'permission-denied') {
+                        await setDoc(userRef, {
+                            name: cleanName,
+                            companyName: cleanCompany,
+                            ...(userCountry ? { country: userCountry } : {}),
+                        }, { merge: true });
+                    } else {
+                        throw writeErr;
+                    }
+                }
+            }
+
             cacheUserDb(user.uid, assignedDbId);
             // Also write a routing pointer in global DB if user is EU
             if (assignedDbId !== '(default)') {
-                await setDoc(doc(db, 'users', user.uid), { _db: assignedDbId, _routingOnly: true });
+                await setDoc(doc(db, 'users', user.uid), { _db: assignedDbId, _routingOnly: true }).catch(() => {});
             }
-            await firebaseUpdateProfile(user, { displayName: userData.name });
+            await firebaseUpdateProfile(user, { displayName: cleanName }).catch(() => {});
+            const appUser = await syncFirebaseUser(user);
             
-            return { success: true };
+            return { success: true, appUser };
         } catch (err) {
-            console.error("Register error:", err);
-            return { success: false, error: err.message };
+            const errCode = err?.code || '';
+            console.error("Register error:", { code: errCode, message: err?.message });
+            if (errCode === 'auth/email-already-in-use') {
+                return { success: false, error: 'This email address is already registered.' };
+            }
+            if (errCode === 'auth/weak-password') {
+                return { success: false, error: 'Password must be at least 6 characters.' };
+            }
+            if (errCode === 'auth/invalid-email') {
+                return { success: false, error: 'Invalid email address.' };
+            }
+            if (errCode === 'auth/network-request-failed') {
+                return { success: false, error: 'Network error. Check your connection.' };
+            }
+            return { success: false, error: err?.message || 'Registration failed.' };
         }
     };
     
@@ -366,8 +453,9 @@ export const AuthProvider = ({ children }) => {
                     const result = await nativeSignInWithGoogle();
                     if (result?.credential?.idToken) {
                         const credential = GoogleAuthProvider.credential(result.credential.idToken);
-                        await signInWithCredential(auth, credential);
-                        return { success: true };
+                        const cred = await signInWithCredential(auth, credential);
+                        const appUser = await syncFirebaseUser(cred.user);
+                        return { success: true, appUser };
                     }
                 } catch (nativeErr) {
                     if (nativeErr?.type === NativeAuthError.USER_CANCELLED) {
@@ -535,7 +623,8 @@ export const AuthProvider = ({ children }) => {
 
     return (
         <AuthContext.Provider value={{
-            currentUser, loading, login, register, logout, signInWithGoogle, signInWithMicrosoft, signInAsDemo,
+            currentUser, loading, authRedirectError, clearAuthRedirectError,
+            login, register, logout, signInWithGoogle, signInWithMicrosoft, signInAsDemo,
             resetPassword, updateUser, changePassword, deleteAccount,
             isAuthenticated: !!currentUser,
             isPro: isPaidPlan(currentUser)
