@@ -658,4 +658,13 @@ export default {
     trustedByGrowth: 'Confiado por milhares de empresas',
     runMatcher: 'Executar correspondência',
     errorOccurred: 'Ocorreu um erro.',
+    priceModeNet: 'Líquido (sem IVA)',
+    priceModeGross: 'Bruto (IVA incl.)',
+    netShort: 'Líq.',
+    grossShort: 'Bruto',
+    savedOfflineSyncPending: 'Sem internet — guardado no dispositivo, será sincronizado automaticamente quando voltar a ligar.',
+    offlineBanner: 'Modo offline — Novos registos são guardados no dispositivo e sincronizados quando a ligação regressar.',
+    offlineSyncedSuccess: 'Registos offline sincronizados com a base de dados.',
+    pendingSyncBadge: 'Registos por sincronizar',
+    syncNow: 'Sincronizar agora',
 };

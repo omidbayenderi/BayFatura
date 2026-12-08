@@ -12,19 +12,33 @@ import {
     initializeFirestore,
     getFirestore,
     persistentLocalCache,
-    persistentSingleTabManager,
+    persistentMultipleTabManager,
 } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 import { getFunctions } from 'firebase/functions';
 import { logger } from './logger';
 import { Capacitor } from '@capacitor/core';
 
+const FIRST_PARTY_CUSTOM_HOSTS = new Set([
+    'bayinvoice.com',
+    'www.bayinvoice.com',
+    'bayfatura.com',
+    'www.bayfatura.com',
+]);
+
 export const resolveFirebaseAuthDomain = ({ authDomain, projectId, appEnv, hostname }) => {
-    if (!authDomain || !projectId || appEnv === 'production') {
+    if (!authDomain || !projectId) {
         return authDomain;
     }
 
     const currentHost = hostname || (typeof window !== 'undefined' ? window.location.hostname : '');
+    if (appEnv === 'production') {
+        if (currentHost && FIRST_PARTY_CUSTOM_HOSTS.has(currentHost) && currentHost !== authDomain) {
+            return currentHost;
+        }
+        return authDomain;
+    }
+
     const isPreviewOrLocalHost = currentHost === 'localhost'
         || currentHost === '127.0.0.1'
         || currentHost.endsWith('.web.app')
@@ -76,14 +90,14 @@ export const auth = (() => {
 // and never changes. getDb() reads from localStorage for fast access.
 
 export const EU_COUNTRIES = new Set([
-    'DE','AT','CH','FR','ES','PT','NL','BE','IT','SE','NO','DK','FI',
-    'PL','CZ','SK','HU','RO','BG','HR','SI','EE','LV','LT','LU',
-    'IE','GR','CY','MT','IS','LI',
+    'DE', 'AT', 'CH', 'FR', 'ES', 'PT', 'NL', 'BE', 'IT', 'SE', 'NO', 'DK', 'FI',
+    'PL', 'CZ', 'SK', 'HU', 'RO', 'BG', 'HR', 'SI', 'EE', 'LV', 'LT', 'LU',
+    'IE', 'GR', 'CY', 'MT', 'IS', 'LI',
 ]);
 
 export const DB_REGIONS = {
     global: '(default)',   // nam5 — US / global
-    eu:     'bayfatura-eu', // eur3 — Frankfurt
+    eu: 'bayfatura-eu', // eur3 — Frankfurt
 };
 
 export const getDbIdForCountry = (country) =>
@@ -91,17 +105,23 @@ export const getDbIdForCountry = (country) =>
         ? DB_REGIONS.eu
         : DB_REGIONS.global;
 
-// Default DB (global) — used before user country is known
-export const db = initializeFirestore(app, {
+const firestoreSettings = {
     experimentalAutoDetectLongPolling: true,
-    localCache: persistentLocalCache({ tabManager: persistentSingleTabManager() })
-});
+    localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() })
+};
 
-// EU DB — lazily initialized on first EU user access
+// Default DB (global) — used before user country is known
+export const db = initializeFirestore(app, firestoreSettings);
+
+// EU DB — lazily initialized on first EU user access with long polling & offline cache
 let _euDb = null;
 export const getEuDb = () => {
     if (!_euDb) {
-        _euDb = getFirestore(app, DB_REGIONS.eu);
+        try {
+            _euDb = initializeFirestore(app, firestoreSettings, DB_REGIONS.eu);
+        } catch {
+            _euDb = getFirestore(app, DB_REGIONS.eu);
+        }
     }
     return _euDb;
 };

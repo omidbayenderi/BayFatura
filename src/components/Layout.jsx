@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import Sidebar from './Sidebar';
 import MobileBottomNav from './MobileBottomNav';
 import { Outlet, useNavigate } from 'react-router-dom';
-import { Menu, LogOut, User, Bell } from 'lucide-react';
+import { Menu, LogOut, User, Bell, WifiOff, RefreshCw } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { usePanel } from '../context/PanelContext';
@@ -15,14 +15,22 @@ import OnboardingWizard from './OnboardingWizard';
 import { BRAND_CONFIG } from '../config/brand';
 
 const Layout = () => {
-    const { toast, setToast } = usePanel();
+    const { toast, setToast, showToast } = usePanel();
     const [sidebarOpen, setSidebarOpen] = useState(false);
     const navigate = useNavigate();
     const { currentUser } = useAuth();
-    const { companyProfile, loading: invoiceLoading } = useInvoice();
+    const { companyProfile, loading: invoiceLoading, isOnline, pendingSyncCount, syncPendingOfflineDocs } = useInvoice();
     const { t } = useLanguage();
     const [showOnboarding, setShowOnboarding] = useState(false);
     const [hasClosedOnboarding, setHasClosedOnboarding] = useState(false);
+    const prevPendingRef = React.useRef(pendingSyncCount);
+
+    React.useEffect(() => {
+        if (prevPendingRef.current > 0 && pendingSyncCount === 0 && isOnline) {
+            showToast(t('offlineSyncedSuccess'), 'success');
+        }
+        prevPendingRef.current = pendingSyncCount;
+    }, [pendingSyncCount, isOnline, showToast, t]);
 
     React.useEffect(() => {
         // Show onboarding if the user has no company name and onboarding is not marked complete
@@ -128,6 +136,44 @@ const Layout = () => {
                 </header>
 
                 <div className="content-wrapper">
+                    {(!isOnline || pendingSyncCount > 0) && (
+                        <div
+                            className="no-print"
+                            style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: '12px',
+                                padding: '10px 14px',
+                                marginBottom: '14px',
+                                borderRadius: '10px',
+                                background: !isOnline ? 'rgba(245, 158, 11, 0.14)' : 'rgba(59, 130, 246, 0.14)',
+                                border: !isOnline ? '1px solid rgba(245, 158, 11, 0.35)' : '1px solid rgba(59, 130, 246, 0.35)',
+                                color: !isOnline ? '#fbbf24' : '#60a5fa',
+                                fontSize: '0.84rem',
+                                fontWeight: 500,
+                            }}
+                        >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                {!isOnline ? <WifiOff size={16} /> : <RefreshCw size={16} className="animate-spin" />}
+                                <span>
+                                    {!isOnline
+                                        ? t('offlineBanner')
+                                        : `${t('pendingSyncBadge')} (${pendingSyncCount})`}
+                                </span>
+                            </div>
+                            {isOnline && pendingSyncCount > 0 && (
+                                <button
+                                    type="button"
+                                    onClick={() => syncPendingOfflineDocs()}
+                                    className="secondary-btn"
+                                    style={{ padding: '4px 10px', fontSize: '0.78rem' }}
+                                >
+                                    {t('syncNow')}
+                                </button>
+                            )}
+                        </div>
+                    )}
                     <Outlet />
                 </div>
             </main>

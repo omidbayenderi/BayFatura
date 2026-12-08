@@ -18,7 +18,7 @@ if (IS_DEV) {
     // No fetch handler in dev mode — let all requests pass through normally
 } else {
     // ─── PRODUCTION MODE ONLY ─────────────────────────────────────────────────
-    const CACHE_VERSION = 'v3';
+    const CACHE_VERSION = 'v4';
     const STATIC_CACHE = `bayfatura-static-${CACHE_VERSION}`;
     const DYNAMIC_CACHE = `bayfatura-dynamic-${CACHE_VERSION}`;
 
@@ -59,6 +59,15 @@ if (IS_DEV) {
 
         // Skip Chrome extensions
         if (url.protocol === 'chrome-extension:') return;
+
+        // Skip Firebase Auth / hosting reserved endpoints (critical for mobile redirect auth)
+        if (
+            url.pathname.startsWith('/__/auth/') ||
+            url.pathname.startsWith('/__/firebase/') ||
+            url.pathname.startsWith('/api/')
+        ) {
+            return;
+        }
 
         // Skip Firebase/Auth/API requests (must be live)
         if (

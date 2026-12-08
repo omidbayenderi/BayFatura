@@ -680,4 +680,13 @@ export default {
     trustedByGrowth: 'Trusted by thousands of businesses',
     runMatcher: 'Run Matcher',
     errorOccurred: 'An error occurred.',
+    priceModeNet: 'Net (excl. VAT)',
+    priceModeGross: 'Gross (incl. VAT)',
+    netShort: 'Net',
+    grossShort: 'Gross',
+    savedOfflineSyncPending: 'No internet — saved to device, will sync automatically once online.',
+    offlineBanner: 'Offline mode — New records are stored on this device and synced when connection returns.',
+    offlineSyncedSuccess: 'Offline records synced to the database.',
+    pendingSyncBadge: 'Records pending sync',
+    syncNow: 'Sync Now',
 };

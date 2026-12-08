@@ -681,4 +681,13 @@ export default {
     trustedByGrowth: 'Binlerce işletme tarafından güveniliyor',
     runMatcher: 'Eşleştir',
     errorOccurred: 'Bir hata oluştu.',
+    priceModeNet: 'Net (KDV Hariç)',
+    priceModeGross: 'Brüt (KDV Dahil)',
+    netShort: 'Net',
+    grossShort: 'Brüt',
+    savedOfflineSyncPending: 'İnternet yok — cihaza kaydedildi, bağlantı geldiğinde otomatik yüklenecek.',
+    offlineBanner: 'Çevrimdışı mod — Yeni kayıtlar cihazda saklanır ve bağlantı gelince otomatik senkronize edilir.',
+    offlineSyncedSuccess: 'Çevrimdışı kayıtlar veritabanına yüklendi.',
+    pendingSyncBadge: 'Senkronizasyon bekleyen kayıtlar',
+    syncNow: 'Şimdi Senkronize Et',
 };

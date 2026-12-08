@@ -5,6 +5,7 @@
 
 import { https, region } from 'firebase-functions/v1';
 import admin from 'firebase-admin';
+import { getFirestore } from 'firebase-admin/firestore';
 import Stripe from 'stripe';
 import { genkit, z } from 'genkit';
 import { googleAI } from '@genkit-ai/google-genai';
@@ -138,10 +139,59 @@ const requireElitePlan = async (uid) => {
     await checkRateLimit(uid, 'ai_daily', PLANS.elite.aiCallsPerDay, 24 * 60 * 60_000);
 };
 
+const SUPER_ADMIN_EMAILS = new Set([
+    'support@bayfatura.com',
+    'support@bayinvoice.com',
+    'omidbayenderi@gmail.com',
+]);
+
+let _euAdminDb = null;
+const getEuAdminDb = () => {
+    if (!_euAdminDb) {
+        _euAdminDb = getFirestore('bayfatura-eu');
+    }
+    return _euAdminDb;
+};
+
+const getUserFirestoreAndDoc = async (uid) => {
+    const defaultUserDoc = await db.collection('users').doc(uid).get();
+    if (defaultUserDoc.exists) {
+        const assignedDb = defaultUserDoc.data()?._db;
+        if (assignedDb === 'bayfatura-eu') {
+            const euDb = getEuAdminDb();
+            const euUserDoc = await euDb.collection('users').doc(uid).get();
+            return { targetDb: euDb, userDoc: euUserDoc };
+        }
+        return { targetDb: db, userDoc: defaultUserDoc };
+    }
+
+    try {
+        const euDb = getEuAdminDb();
+        const euUserDoc = await euDb.collection('users').doc(uid).get();
+        if (euUserDoc.exists) {
+            return { targetDb: euDb, userDoc: euUserDoc };
+        }
+    } catch (err) {
+        console.warn('[getUserFirestoreAndDoc] EU DB lookup failed:', err?.message);
+    }
+
+    return { targetDb: db, userDoc: defaultUserDoc };
+};
+
 // ─── Free Plan Invoice Limit ───────────────────────────────────────────────────
-const checkFreeInvoiceLimit = async (uid) => {
-    const userDoc = await db.collection('users').doc(uid).get();
-    const plan = userDoc.exists ? userDoc.data()?.plan : 'standard';
+const checkFreeInvoiceLimit = async (uid, email = '') => {
+    if (email && SUPER_ADMIN_EMAILS.has(String(email).trim().toLowerCase())) {
+        return;
+    }
+
+    const { targetDb, userDoc } = await getUserFirestoreAndDoc(uid);
+    const userData = userDoc.exists ? userDoc.data() : {};
+    const userEmail = String(userData?.email || email || '').trim().toLowerCase();
+    if (userEmail && SUPER_ADMIN_EMAILS.has(userEmail)) {
+        return;
+    }
+
+    const plan = userData?.plan || 'standard';
     if (isElitePlan(plan)) return;
 
     const now = new Date();
@@ -149,21 +199,18 @@ const checkFreeInvoiceLimit = async (uid) => {
     const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 1).toISOString();
 
     const [invoicesSnap, quotesSnap] = await Promise.all([
-        db.collection('invoices')
-            .where('userId', '==', uid)
-            .where('isDeleted', '!=', true)
-            .where('createdAt', '>=', monthStart)
-            .where('createdAt', '<', monthEnd)
-            .get(),
-        db.collection('quotes')
-            .where('userId', '==', uid)
-            .where('isDeleted', '!=', true)
-            .where('createdAt', '>=', monthStart)
-            .where('createdAt', '<', monthEnd)
-            .get(),
+        targetDb.collection('invoices').where('userId', '==', uid).get(),
+        targetDb.collection('quotes').where('userId', '==', uid).get(),
     ]);
 
-    const totalThisMonth = invoicesSnap.size + quotesSnap.size;
+    const countInMonth = (snap) => snap.docs.filter((d) => {
+        const data = d.data();
+        if (data?.isDeleted === true) return false;
+        const createdAt = data?.createdAt || data?.date || '';
+        return createdAt >= monthStart && createdAt < monthEnd;
+    }).length;
+
+    const totalThisMonth = countInMonth(invoicesSnap) + countInMonth(quotesSnap);
     if (totalThisMonth >= PLANS.standard.invoicesPerMonth) {
         throw new https.HttpsError(
             'resource-exhausted',
@@ -370,9 +417,9 @@ export const syncUserPlan = euCallable().onCall(async (data, context) => {
     }
 });
 
-export const checkInvoiceLimit = euCallable().onCall(async (_data, context) => {
+export const checkInvoiceLimit = euFunctions.https.onCall(async (_data, context) => {
     if (!context.auth) throw new https.HttpsError('unauthenticated', 'Login required');
-    await checkFreeInvoiceLimit(context.auth.uid);
+    await checkFreeInvoiceLimit(context.auth.uid, context.auth.token?.email || '');
     return { allowed: true };
 });
 
@@ -1680,8 +1727,8 @@ const buildAgentEmailHtml = ({ name, body, cta, ctaUrl, agentType }) => {
         <tr>
           <td style="background:${c.light};padding:20px 40px;text-align:center;">
             <p style="margin:0;font-size:12px;color:#94a3b8;">
-              BayFatura · <a href="https://bayfatura.com/billing" style="color:#6366f1;text-decoration:none;">Planları Gör</a> ·
-              <a href="https://bayfatura.com" style="color:#6366f1;text-decoration:none;">Uygulamayı Aç</a>
+              BayInvoice · <a href="https://bayinvoice.com/billing" style="color:#6366f1;text-decoration:none;">Planları Gör</a> ·
+              <a href="https://bayinvoice.com" style="color:#6366f1;text-decoration:none;">Uygulamayı Aç</a>
             </p>
           </td>
         </tr>
@@ -1733,7 +1780,7 @@ const runConversionAgent = async () => {
                 name: user.name,
                 body: emailContent.body,
                 cta: emailContent.cta,
-                ctaUrl: 'https://bayfatura.com/billing',
+                ctaUrl: 'https://bayinvoice.com/billing',
                 agentType: 'conversion',
             });
 
@@ -1808,7 +1855,7 @@ const runChurnAgent = async () => {
                 name: user.name,
                 body: emailContent.body,
                 cta: emailContent.cta,
-                ctaUrl: 'https://bayfatura.com/dashboard',
+                ctaUrl: 'https://bayinvoice.com/dashboard',
                 agentType: 'churn',
             });
 
@@ -1881,7 +1928,7 @@ const runOnboardingAgent = async () => {
                 name: user.name,
                 body: emailContent.body,
                 cta: emailContent.cta,
-                ctaUrl: 'https://bayfatura.com/new',
+                ctaUrl: 'https://bayinvoice.com/new',
                 agentType: 'onboarding',
             });
 
@@ -1946,7 +1993,7 @@ const runWinbackAgent = async () => {
                 name: user.name,
                 body: emailContent.body,
                 cta: emailContent.cta,
-                ctaUrl: 'https://bayfatura.com/billing',
+                ctaUrl: 'https://bayinvoice.com/billing',
                 agentType: 'winback',
             });
 

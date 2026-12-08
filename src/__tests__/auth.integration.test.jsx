@@ -14,6 +14,8 @@ const authMock = vi.hoisted(() => ({
   signInWithMicrosoft: vi.fn(),
   signInAsDemo: vi.fn(),
   isAuthenticated: false,
+  authRedirectError: '',
+  clearAuthRedirectError: vi.fn(),
 }));
 
 vi.mock('../context/AuthContext', () => ({
@@ -71,6 +73,8 @@ describe('Auth page integration', () => {
     authMock.signInWithMicrosoft.mockReset();
     authMock.signInAsDemo.mockReset();
     authMock.isAuthenticated = false;
+    authMock.authRedirectError = '';
+    authMock.clearAuthRedirectError.mockReset();
     window.sessionStorage.clear();
   });
 
@@ -240,5 +244,14 @@ describe('Auth page integration', () => {
       expect(screen.getByText('Team page')).toBeInTheDocument();
       expect(window.sessionStorage.getItem('bayfatura.auth.redirectTarget')).toBeNull();
     });
+  });
+
+  test('displays reactive authRedirectError from AuthContext and clears it', async () => {
+    authMock.authRedirectError = 'Social sign-in could not complete in this mobile browser.';
+
+    renderAuth('/login');
+
+    expect(await screen.findByText('Social sign-in could not complete in this mobile browser.')).toBeInTheDocument();
+    expect(authMock.clearAuthRedirectError).toHaveBeenCalled();
   });
 });

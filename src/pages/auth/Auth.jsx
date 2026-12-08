@@ -24,7 +24,16 @@ const Auth = () => {
     const [isRedirecting, setIsRedirecting] = useState(false);
     const [isWaitingForAuthState, setIsWaitingForAuthState] = useState(false);
     
-    const { login, register, resetPassword, signInWithGoogle, signInWithMicrosoft, isAuthenticated } = useAuth();
+    const {
+        login,
+        register,
+        resetPassword,
+        signInWithGoogle,
+        signInWithMicrosoft,
+        isAuthenticated,
+        authRedirectError,
+        clearAuthRedirectError,
+    } = useAuth();
     const { t } = useLanguage();
     const navigate = useNavigate();
     const [searchParams] = useSearchParams();
@@ -38,6 +47,17 @@ const Auth = () => {
             setIsRedirecting(false);
         }
     }, []);
+
+    useEffect(() => {
+        if (authRedirectError) {
+            setError(authRedirectError);
+            setIsWaitingForAuthState(false);
+            setIsRedirecting(false);
+            setIsLoading(false);
+            consumeAuthRedirectError();
+            clearAuthRedirectError?.();
+        }
+    }, [authRedirectError, clearAuthRedirectError]);
 
     // iOS redirect sonrası: Google auth tamamlandı, authState değişti → navigate
     useEffect(() => {
@@ -96,14 +116,15 @@ const Auth = () => {
         setIsLoading(true);
 
         try {
+            const trimmedEmail = String(formData.email || '').trim();
             if (isLogin) {
-                const success = await login(formData.email, formData.password);
-                if (success) navigate(redirectTo);
+                const res = await login(trimmedEmail, formData.password);
+                if (res?.success || res === true) navigate(redirectTo);
                 else setError(t('invalidEmailPass'));
             } else {
-                const res = await register(formData);
-                if (res.success) navigate(redirectTo);
-                else setError(res.error);
+                const res = await register({ ...formData, email: trimmedEmail });
+                if (res?.success) navigate(redirectTo);
+                else setError(res?.error || t('loginError') || 'Registration failed.');
             }
         } catch (err) {
             setError(err.message);
@@ -246,6 +267,10 @@ const Auth = () => {
                             placeholder="mail@fatura.com"
                             value={formData.email}
                             onChange={handleChange}
+                            autoCapitalize="none"
+                            autoCorrect="off"
+                            autoComplete="email"
+                            inputMode="email"
                             required 
                         />
                     </div>
@@ -273,6 +298,8 @@ const Auth = () => {
                             placeholder="••••••••"
                             value={formData.password}
                             onChange={handleChange}
+                            autoComplete={isLogin ? 'current-password' : 'new-password'}
+                            minLength={isLogin ? undefined : 6}
                             required 
                         />
                     </div>
@@ -327,6 +354,7 @@ const Auth = () => {
                     <p>
                         {isLogin ? t('noAccount') : t('haveAccount')}
                         <button 
+                            type="button"
                             onClick={() => setIsLogin(!isLogin)}
                             className="auth-toggle-btn"
                         >

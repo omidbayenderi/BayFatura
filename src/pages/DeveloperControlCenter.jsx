@@ -707,7 +707,7 @@ const DCC = () => {
         }
     };
 
-    const isOwner = ['support@bayfatura.com', 'omidbayenderi@gmail.com'].includes(currentUser?.email);
+    const isOwner = ['support@bayfatura.com', 'support@bayinvoice.com', 'omidbayenderi@gmail.com'].includes(currentUser?.email);
 
     // A single Auth user can have a profile in both (default) and bayfatura-eu.
     // For totals, count unique UIDs so identical accounts aren't double counted.

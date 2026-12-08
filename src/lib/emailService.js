@@ -217,7 +217,7 @@ const buildEmailHtml = ({ invoice, senderName, senderEmail, type, language, publ
       <!-- Footer -->
       <tr><td style="background:#f1f5f9;border-radius:0 0 20px 20px;padding:24px 40px;text-align:center">
         <p style="margin:0;font-size:12px;color:#94a3b8;line-height:1.7">${L.footer}</p>
-        <p style="margin:8px 0 0;font-size:11px;color:#cbd5e1">Powered by <strong>BayFatura</strong> · bayfatura.com</p>
+        <p style="margin:8px 0 0;font-size:11px;color:#cbd5e1">Powered by <strong>BayInvoice</strong> · bayinvoice.com</p>
       </td></tr>
 
     </table>

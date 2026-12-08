@@ -4,7 +4,7 @@ import { useInvoice } from '../../context/InvoiceContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { useAuth } from '../../context/AuthContext';
 import { usePanel } from '../../context/PanelContext';
-import { isAdminUser } from '../../lib/plan';
+import { isSuperAdmin } from '../../lib/plan';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
     Eye, Trash2, Edit, AlertTriangle, Bell, Search, Filter,
@@ -245,7 +245,7 @@ const Archive = () => {
     const { showToast } = usePanel();
     const navigate = useNavigate();
 
-    const isAdmin = isAdminUser(currentUser);
+    const isAdmin = isSuperAdmin(currentUser?.email);
 
     const [deleteConfirm, setDeleteConfirm] = useState(null);
     const [deletePermanentConfirm, setDeletePermanentConfirm] = useState(null);

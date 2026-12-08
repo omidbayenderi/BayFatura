@@ -682,4 +682,13 @@ export default {
     trustedByGrowth: 'Vertraut von Tausenden von Unternehmen',
     runMatcher: 'Matcher ausführen',
     errorOccurred: 'Ein Fehler ist aufgetreten.',
+    priceModeNet: 'Netto (zzgl. MwSt)',
+    priceModeGross: 'Brutto (inkl. MwSt)',
+    netShort: 'Netto',
+    grossShort: 'Brutto',
+    savedOfflineSyncPending: 'Keine Internetverbindung — lokal gespeichert, wird bei Verbindung automatisch synchronisiert.',
+    offlineBanner: 'Offline-Modus — Neue Einträge werden lokal gespeichert und bei Verbindung automatisch hochgeladen.',
+    offlineSyncedSuccess: 'Offline-Einträge erfolgreich in die Datenbank synchronisiert.',
+    pendingSyncBadge: 'Ausstehende Synchronisierung',
+    syncNow: 'Jetzt synchronisieren',
 };

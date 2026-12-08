@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { getDb, getEuDb, db as defaultDb, storage, functions } from '../lib/firebase';
 import {
     collection, addDoc, deleteDoc, doc, onSnapshot, query, where,
@@ -8,6 +8,8 @@ import { ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage
 import { httpsCallable } from 'firebase/functions';
 import { useAuth } from './AuthContext';
 import { logger } from '../lib/logger';
+import { isPaidPlan } from '../lib/plan';
+import { getOfflineQueue, enqueueOfflineDoc, removeOfflineDoc } from '../lib/offlineSyncQueue';
 
 // Global cache reset helper for browser console / diagnostics
 if (typeof window !== 'undefined') {
@@ -86,6 +88,38 @@ const PROFILE_EDITABLE_KEYS = [
 const isNotFoundError = (err) =>
     err?.code === 'not-found' || /No document to update/i.test(err?.message || '');
 
+const FREE_MONTHLY_DOC_LIMIT = 5;
+
+const withTimeout = (promise, ms = 5000) => {
+    let timer;
+    return Promise.race([
+        promise,
+        new Promise((_, reject) => {
+            timer = setTimeout(() => reject(Object.assign(new Error('Operation timed out'), { code: 'deadline-exceeded' })), ms);
+        }),
+    ]).finally(() => clearTimeout(timer));
+};
+
+const mergeQueuedDocs = (serverList, queueItems, collectionName) => {
+    const queuedForCollection = queueItems
+        .filter((item) => item.collectionName === collectionName && item.payload)
+        .map((item) => ({
+            id: item.id,
+            ...item.payload,
+            _pendingSync: true,
+        }));
+
+    if (queuedForCollection.length === 0) return serverList;
+
+    const mergedMap = new Map(serverList.map((docItem) => [docItem.id, docItem]));
+    for (const qItem of queuedForCollection) {
+        if (!mergedMap.has(qItem.id)) {
+            mergedMap.set(qItem.id, qItem);
+        }
+    }
+    return Array.from(mergedMap.values());
+};
+
 export const InvoiceProvider = ({ children }) => {
     const { currentUser } = useAuth();
     // Route all Firestore reads/writes to the user's assigned DB
@@ -107,13 +141,38 @@ export const InvoiceProvider = ({ children }) => {
         'spareParts', 'rent', 'marketing', 'software', 'insurance', 'materials', 'fuel', 'food', 'office', 'other'
     ]);
     const [loading, setLoading] = useState(true);
+    const [isOnline, setIsOnline] = useState(
+        typeof navigator !== 'undefined' ? navigator.onLine !== false : true
+    );
+    const [pendingSyncCount, setPendingSyncCount] = useState(0);
+    const isSyncingRef = useRef(false);
+
+    useEffect(() => {
+        if (typeof window === 'undefined') return undefined;
+        const handleOnline = () => setIsOnline(true);
+        const handleOffline = () => setIsOnline(false);
+        window.addEventListener('online', handleOnline);
+        window.addEventListener('offline', handleOffline);
+        return () => {
+            window.removeEventListener('online', handleOnline);
+            window.removeEventListener('offline', handleOffline);
+        };
+    }, []);
 
     useEffect(() => {
         if (!currentUser) {
             setInvoices([]); setQuotes([]); setExpenses([]); setRecurringTemplates([]);
             setDeletedInvoices([]); setDeletedQuotes([]); setDeletedExpenses([]);
+            setPendingSyncCount(0);
             setLoading(false);
             return;
+        }
+
+        const initialQueue = getOfflineQueue(currentUser.uid);
+        setPendingSyncCount(initialQueue.length);
+        if (initialQueue.length > 0) {
+            setInvoices((prev) => mergeQueuedDocs(prev, initialQueue, 'invoices'));
+            setQuotes((prev) => mergeQueuedDocs(prev, initialQueue, 'quotes'));
         }
 
         // Defensive Listener Wrapper
@@ -159,7 +218,7 @@ export const InvoiceProvider = ({ children }) => {
 
         const unsubInv = safeListen(qInv, (s) => {
             const all = s.docs.map(d => ({ id: d.id, ...d.data() }));
-            const active = all.filter(d => !d.isDeleted);
+            const active = mergeQueuedDocs(all.filter(d => !d.isDeleted), getOfflineQueue(currentUser.uid), 'invoices');
             const deleted = all.filter(d => d.isDeleted);
             active.sort((a, b) => new Date(b.createdAt || b.date) - new Date(a.createdAt || a.date));
             setInvoices(active);
@@ -168,7 +227,9 @@ export const InvoiceProvider = ({ children }) => {
 
         const unsubQuo = safeListen(qQuo, (s) => {
             const all = s.docs.map(d => ({ id: d.id, ...d.data() }));
-            setQuotes(all.filter(d => !d.isDeleted));
+            const active = mergeQueuedDocs(all.filter(d => !d.isDeleted), getOfflineQueue(currentUser.uid), 'quotes');
+            active.sort((a, b) => new Date(b.createdAt || b.date) - new Date(a.createdAt || a.date));
+            setQuotes(active);
             setDeletedQuotes(all.filter(d => d.isDeleted));
         }, "Quotes");
 
@@ -185,13 +246,185 @@ export const InvoiceProvider = ({ children }) => {
         };
     }, [currentUser, db]);
 
-    // Data Actions - Standard Single-Instance Firestore Operations
-    const saveInvoice = async (d) => {
-        await checkInvoiceLimitFn();
-        const payload = cleanData({ ...d, userId: currentUser.uid, createdAt: new Date().toISOString() });
-        const ref = await addDoc(collection(db, 'invoices'), payload);
-        return { id: ref.id, ...payload };
+    // Recursively removes undefined values from data to prevent Firestore errors
+    const cleanData = (obj) => {
+        if (obj === null || typeof obj !== 'object' || Array.isArray(obj)) return obj;
+        const clean = {};
+        Object.keys(obj).forEach(key => {
+            if (obj[key] !== undefined) {
+                // Recursively clean nested objects (e.g. industryData)
+                if (obj[key] !== null && typeof obj[key] === 'object' && !Array.isArray(obj[key])) {
+                    clean[key] = cleanData(obj[key]);
+                } else if (Array.isArray(obj[key])) {
+                    // Clean arrays of objects too (e.g. invoice items)
+                    clean[key] = obj[key].map(item =>
+                        (item !== null && typeof item === 'object') ? cleanData(item) : item
+                    );
+                } else {
+                    clean[key] = obj[key];
+                }
+            }
+        });
+        return clean;
     };
+
+    const syncPendingOfflineDocs = useCallback(async () => {
+        if (!currentUser?.uid || isSyncingRef.current) {
+            return { syncedCount: 0, remainingCount: pendingSyncCount };
+        }
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+            return { syncedCount: 0, remainingCount: getOfflineQueue(currentUser.uid).length };
+        }
+
+        const queue = getOfflineQueue(currentUser.uid);
+        if (queue.length === 0) {
+            setPendingSyncCount(0);
+            return { syncedCount: 0, remainingCount: 0 };
+        }
+
+        isSyncingRef.current = true;
+        let syncedCount = 0;
+        try {
+            for (const item of queue) {
+                try {
+                    const targetDb = getDb(item.dbId || currentUser?._db);
+                    const targetRef = doc(targetDb, item.collectionName, item.id);
+                    await withTimeout(setDoc(targetRef, cleanData(item.payload), { merge: true }), 8000);
+                    removeOfflineDoc(currentUser.uid, item.collectionName, item.id);
+                    syncedCount += 1;
+
+                    if (item.collectionName === 'invoices') {
+                        setInvoices((prev) => prev.map((x) => (x.id === item.id ? { ...x, _pendingSync: false } : x)));
+                    } else if (item.collectionName === 'quotes') {
+                        setQuotes((prev) => prev.map((x) => (x.id === item.id ? { ...x, _pendingSync: false } : x)));
+                    }
+                } catch (syncErr) {
+                    console.warn('[OfflineSync] Failed to sync queued doc:', item.collectionName, item.id, syncErr?.message);
+                }
+            }
+        } finally {
+            isSyncingRef.current = false;
+        }
+
+        const remaining = getOfflineQueue(currentUser.uid).length;
+        setPendingSyncCount(remaining);
+        return { syncedCount, remainingCount: remaining };
+    }, [currentUser, pendingSyncCount]);
+
+    useEffect(() => {
+        if (currentUser?.uid && isOnline) {
+            syncPendingOfflineDocs();
+        }
+    }, [currentUser?.uid, isOnline, syncPendingOfflineDocs]);
+
+    const countCurrentMonthDocs = () => {
+        const now = new Date();
+        const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
+        const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 1).toISOString();
+        const inMonth = (docItem) => {
+            if (docItem?.isDeleted === true) return false;
+            const created = docItem?.createdAt || docItem?.date || '';
+            return created >= monthStart && created < monthEnd;
+        };
+        return invoices.filter(inMonth).length + quotes.filter(inMonth).length;
+    };
+
+    const verifyDocumentLimit = async () => {
+        if (isPaidPlan(currentUser)) return;
+
+        const localCheck = () => {
+            if (countCurrentMonthDocs() >= FREE_MONTHLY_DOC_LIMIT) {
+                const limitErr = new Error('Free plan limit reached');
+                limitErr.code = 'functions/resource-exhausted';
+                throw limitErr;
+            }
+        };
+
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+            localCheck();
+            return;
+        }
+
+        try {
+            await withTimeout(checkInvoiceLimitFn(), 5000);
+        } catch (err) {
+            if (err?.code === 'functions/resource-exhausted') {
+                throw err;
+            }
+            console.warn('[InvoiceContext] Server limit check unavailable, falling back to local check:', err?.code || err?.message);
+            localCheck();
+        }
+    };
+
+    const saveDocumentWithOfflineSupport = async (collectionName, d) => {
+        if (!currentUser?.uid) {
+            throw new Error('Authentication required to save document.');
+        }
+
+        await verifyDocumentLimit();
+
+        const docRef = doc(collection(db, collectionName));
+        const payload = cleanData({
+            ...d,
+            userId: currentUser.uid,
+            createdAt: d.createdAt || new Date().toISOString(),
+        });
+
+        const queuedList = enqueueOfflineDoc(currentUser.uid, {
+            id: docRef.id,
+            collectionName,
+            payload,
+            dbId: currentUser?._db || '(default)',
+        });
+        setPendingSyncCount(queuedList.length);
+
+        const optimisticDoc = { id: docRef.id, ...payload, _pendingSync: true };
+        const upsertState = (setter) => setter((prev) => [
+            optimisticDoc,
+            ...prev.filter((item) => item.id !== docRef.id),
+        ]);
+
+        if (collectionName === 'invoices') {
+            upsertState(setInvoices);
+        } else if (collectionName === 'quotes') {
+            upsertState(setQuotes);
+        }
+
+        const writePromise = setDoc(docRef, payload).then(() => {
+            const remaining = removeOfflineDoc(currentUser.uid, collectionName, docRef.id);
+            setPendingSyncCount(remaining.length);
+            if (collectionName === 'invoices') {
+                setInvoices((prev) => prev.map((x) => (x.id === docRef.id ? { ...x, _pendingSync: false } : x)));
+            } else if (collectionName === 'quotes') {
+                setQuotes((prev) => prev.map((x) => (x.id === docRef.id ? { ...x, _pendingSync: false } : x)));
+            }
+        });
+
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+            return optimisticDoc;
+        }
+
+        try {
+            await withTimeout(writePromise, 5000);
+            return { id: docRef.id, ...payload, _pendingSync: false };
+        } catch (err) {
+            if (err?.code === 'permission-denied') {
+                const remaining = removeOfflineDoc(currentUser.uid, collectionName, docRef.id);
+                setPendingSyncCount(remaining.length);
+                if (collectionName === 'invoices') {
+                    setInvoices((prev) => prev.filter((x) => x.id !== docRef.id));
+                } else if (collectionName === 'quotes') {
+                    setQuotes((prev) => prev.filter((x) => x.id !== docRef.id));
+                }
+                throw err;
+            }
+            console.warn(`[InvoiceContext] ${collectionName} saved locally; will sync when online:`, err?.code || err?.message);
+            return optimisticDoc;
+        }
+    };
+
+    // Data Actions - Standard Single-Instance Firestore Operations + Offline Sync
+    const saveInvoice = async (d) => saveDocumentWithOfflineSupport('invoices', d);
 
     const deleteInvoice = async (id) => {
         const invoiceRef = doc(db, 'invoices', id);
@@ -307,12 +540,7 @@ export const InvoiceProvider = ({ children }) => {
         await updateDoc(doc(db, 'invoices', id), { status: s });
     };
 
-    const saveQuote = async (d) => {
-        await checkInvoiceLimitFn();
-        const payload = cleanData({ ...d, userId: currentUser.uid, createdAt: new Date().toISOString() });
-        const ref = await addDoc(collection(db, 'quotes'), payload);
-        return { id: ref.id, ...payload };
-    };
+    const saveQuote = async (d) => saveDocumentWithOfflineSupport('quotes', d);
 
     const deleteQuote = async (id) => {
         const quoteRef = doc(db, 'quotes', id);
@@ -442,28 +670,6 @@ export const InvoiceProvider = ({ children }) => {
     };
     const deleteRecurringTemplate = async (id) => await deleteDoc(doc(db, 'recurring_templates', id));
 
-    // Recursively removes undefined values from data to prevent Firestore errors
-    const cleanData = (obj) => {
-        if (obj === null || typeof obj !== 'object' || Array.isArray(obj)) return obj;
-        const clean = {};
-        Object.keys(obj).forEach(key => {
-            if (obj[key] !== undefined) {
-                // Recursively clean nested objects (e.g. industryData)
-                if (obj[key] !== null && typeof obj[key] === 'object' && !Array.isArray(obj[key])) {
-                    clean[key] = cleanData(obj[key]);
-                } else if (Array.isArray(obj[key])) {
-                    // Clean arrays of objects too (e.g. invoice items)
-                    clean[key] = obj[key].map(item =>
-                        (item !== null && typeof item === 'object') ? cleanData(item) : item
-                    );
-                } else {
-                    clean[key] = obj[key];
-                }
-            }
-        });
-        return clean;
-    };
-
     const updateProfile = async (d) => {
         if (!currentUser) return;
         const clean = cleanData(d);
@@ -536,6 +742,7 @@ export const InvoiceProvider = ({ children }) => {
         <InvoiceContext.Provider value={{ 
             invoices, quotes, expenses, recurringTemplates, companyProfile, invoiceCustomization, loading, 
             deletedInvoices, deletedQuotes, deletedExpenses,
+            isOnline, pendingSyncCount, syncPendingOfflineDocs,
             saveInvoice, deleteInvoice, restoreInvoice, deleteInvoicePermanently, finalizeInvoice, updateInvoice, updateInvoiceStatus,
             saveQuote, deleteQuote, restoreQuote, deleteQuotePermanently, updateQuote, saveExpense, deleteExpense, restoreExpense, deleteExpensePermanently, saveRecurringTemplate, updateRecurringTemplate, deleteRecurringTemplate,
             updateProfile, updateCustomization,
